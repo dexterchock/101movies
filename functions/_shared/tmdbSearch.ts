@@ -3,6 +3,7 @@ import {
   filterReleasedMedia,
   getTmdbKey,
 } from "./tmdb.js";
+import { searchTmdbPersonCredits } from "./tmdbPersonSearch.js";
 import {
   filterItemsByServerAvailability,
   hasJapaneseOrKoreanScript,
@@ -26,11 +27,10 @@ export function extractTrailingYear(rawQuery: string): {
   return { cleanTitle: candidateTitle, targetYear: match[2] };
 }
 
-export function computeSearchRelevance(
+function computeTitleRelevance(
   item: any,
   query: string,
-  cleanQuery: string,
-  targetYear?: string
+  cleanQuery: string
 ): number {
   const titles = [
     item.title,
@@ -47,8 +47,6 @@ export function computeSearchRelevance(
   const normQ = q.replace(/[:：\s\-_]/g, "");
   const normCleanQ = cleanQ.replace(/[:：\s\-_]/g, "");
 
-  let score = 0;
-
   const hasExactTitle = titles.some((t) => {
     const normT = t.replace(/[:：\s\-_]/g, "");
     return normT === normQ || (Boolean(normCleanQ) && normT === normCleanQ);
@@ -64,18 +62,26 @@ export function computeSearchRelevance(
     return normT.includes(normQ) || (normCleanQ && normT.includes(normCleanQ));
   });
 
-  if (hasExactTitle) {
-    score += 2000;
-  } else if (startsWithQuery) {
-    score += 1000;
-  } else if (containsQuery) {
-    score += 600;
-  } else if (item.fromZhSearch) {
-    score += 350;
-  } else if (typeof item.overview === "string" && item.overview) {
-    const overviewLower = item.overview.toLowerCase();
-    if (overviewLower.includes(q) || (cleanQ && overviewLower.includes(cleanQ))) {
-      score += 150;
+  return hasExactTitle ? 2000 : startsWithQuery ? 1000 : containsQuery ? 600 : 0;
+}
+
+export function computeSearchRelevance(
+  item: any,
+  query: string,
+  cleanQuery: string,
+  targetYear?: string
+): number {
+  let score = computeTitleRelevance(item, query, cleanQuery);
+  if (!score) {
+    if (item.fromZhSearch) {
+      score += 350;
+    } else if (typeof item.overview === "string" && item.overview) {
+      const overviewLower = item.overview.toLowerCase();
+      const q = toSimplifiedChinese(query).toLowerCase().trim();
+      const cleanQ = toSimplifiedChinese(cleanQuery).toLowerCase().trim();
+      if (overviewLower.includes(q) || (cleanQ && overviewLower.includes(cleanQ))) {
+        score += 150;
+      }
     }
   }
 
@@ -94,6 +100,72 @@ export function computeSearchRelevance(
   }
 
   return score;
+}
+
+function normalizeSearchCandidate(item: any, zhTitle?: string, enTitle?: string): any {
+  const title = item.title || item.name || "";
+  const original = enTitle || item.original_title || item.original_name || title;
+  return {
+    ...item,
+    title: item.title !== undefined ? original || item.title : undefined,
+    name: item.name !== undefined ? original || item.name : undefined,
+    zh_title: zhTitle || (isChineseTitle(title) ? toSimplifiedChinese(title.trim()) : undefined),
+  };
+}
+
+function mergePersonCandidates(
+  titleItems: any[],
+  personItems: any[],
+  query: string,
+  cleanQuery: string,
+  targetYear?: string
+): any[] {
+  if (personItems.length === 0) return filterReleasedMedia(titleItems, 1).slice(0, 26);
+
+  const keyOf = (item: any) => `${item.media_type}:${item.id}`;
+  const candidates = new Map(titleItems.map((item) => [keyOf(item), item]));
+  const personKeys = new Set<string>();
+  for (const item of personItems) {
+    const key = keyOf(item);
+    personKeys.add(key);
+    const normalized = normalizeSearchCandidate(item);
+    const existing = candidates.get(key);
+    candidates.set(key, existing ? {
+      ...normalized,
+      ...existing,
+      zh_title: existing.zh_title || normalized.zh_title,
+    } : normalized);
+  }
+
+  const released = filterReleasedMedia(Array.from(candidates.values()), 1).sort(
+    (a, b) => computeSearchRelevance(b, query, cleanQuery, targetYear) -
+      computeSearchRelevance(a, query, cleanQuery, targetYear)
+  );
+  const exact: any[] = [];
+  const direct: any[] = [];
+  const related: any[] = [];
+  for (const item of released) {
+    const titleScore = computeTitleRelevance(item, query, cleanQuery);
+    if (titleScore === 2000) {
+      exact.push(item);
+    } else {
+      if (personKeys.has(keyOf(item))) related.push(item);
+      if (titleScore > 0) direct.push(item);
+    }
+  }
+
+  const ordered = new Map<string, any>();
+  const add = (items: any[]) => {
+    for (const item of items) ordered.set(keyOf(item), item);
+  };
+  add(exact);
+  // Keep title hits visible even when a person has hundreds of credits.
+  for (let i = 0; i < Math.max(Math.ceil(related.length / 3), direct.length); i++) {
+    add(related.slice(i * 3, i * 3 + 3));
+    if (direct[i]) add([direct[i]]);
+  }
+  add(released);
+  return Array.from(ordered.values()).slice(0, 26);
 }
 
 async function fetchAndScoreTmdbCandidates(
@@ -160,12 +232,7 @@ async function fetchAndScoreTmdbCandidates(
       item.title ||
       item.name;
 
-    rawResults.push({
-      ...item,
-      title: item.title !== undefined ? enTitle || item.title : undefined,
-      name: item.name !== undefined ? enTitle || item.name : undefined,
-      zh_title: zhTitle,
-    });
+    rawResults.push(normalizeSearchCandidate(item, zhTitle, enTitle));
   }
 
   rawResults.sort(
@@ -276,17 +343,26 @@ export async function searchTmdbWithVodAvailability(
     });
   }
 
-  const rawResults = await fetchAndScoreTmdbCandidates(
-    fetchConfigs,
+  const [rawResults, personResult] = await Promise.all([
+    fetchAndScoreTmdbCandidates(
+      fetchConfigs,
+      simpQuery,
+      effectiveCleanQuery,
+      isZhQuery,
+      targetYear
+    ),
+    searchTmdbPersonCredits(effectiveCleanQuery, apiKey),
+  ]);
+
+  const releasedCandidates = mergePersonCandidates(
+    rawResults,
+    personResult.items,
     simpQuery,
     effectiveCleanQuery,
-    isZhQuery,
     targetYear
   );
-
-  const releasedCandidates = filterReleasedMedia(rawResults, 1).slice(0, 26);
   // Share one subrequest budget across pass 1 and fallback pass 2 to stay under Cloudflare's 50-subrequest limit
-  const searchBudget = { used: 0, max: 30 };
+  const searchBudget = { used: personResult.requestCount, max: 30 };
   let verified = await filterItemsByServerAvailability(
     releasedCandidates,
     "movie",
@@ -296,6 +372,7 @@ export async function searchTmdbWithVodAvailability(
   );
 
   if (
+    !personResult.matched &&
     verified.length === 0 &&
     releasedCandidates.length <= 10 &&
     searchBudget.used + 3 <= searchBudget.max

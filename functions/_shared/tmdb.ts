@@ -5,7 +5,9 @@ import {
   toSimplifiedChinese,
 } from "./tvboxService.js";
 
-export const TMDB_BASE_URL = "https://api.themoviedb.org/3";
+import { TMDB_BASE_URL } from "./tmdbConfig.js";
+
+export { TMDB_BASE_URL };
 
 export function getTmdbKey(env?: Record<string, any>): string {
   if (env && typeof env.TMDB_API_KEY === "string" && env.TMDB_API_KEY.trim()) {

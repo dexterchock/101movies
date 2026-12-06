@@ -28,6 +28,7 @@ function setupSearch(t: TestContext, options: {
   details?: Record<string, any>;
   credits?: any;
   vod?: any[];
+  backupVod?: any[];
   personError?: boolean;
 }) {
   const requests: URL[] = [];
@@ -35,6 +36,9 @@ function setupSearch(t: TestContext, options: {
   const vodItems = options.vod || [];
   setConfiguredVodSites([
     { id: "test", name: "Test", api: "https://vod.test/api.php", fromConfig: "Test", fastProbe: true },
+    ...(options.backupVod ? [
+      { id: "backup", name: "Backup", api: "https://backup.vod.test/api.php", fromConfig: "Test", fastProbe: true },
+    ] : []),
   ]);
   t.after(() => {
     setConfiguredVodSites([]);
@@ -43,8 +47,9 @@ function setupSearch(t: TestContext, options: {
   t.mock.method(globalThis, "fetch", async (input: string) => {
     const url = new URL(input);
     requests.push(url);
-    if (url.hostname === "vod.test") {
-      return Response.json({ pagecount: 1, list: vodItems.map((item) => ({
+    if (url.hostname === "vod.test" || url.hostname === "backup.vod.test") {
+      const items = url.hostname === "vod.test" ? vodItems : options.backupVod || [];
+      return Response.json({ pagecount: 1, list: items.map((item) => ({
         vod_id: item.id,
         vod_name: item.vod_name || item.title || item.name,
         vod_year: (item.release_date || item.first_air_date || "").slice(0, 4),
@@ -154,6 +159,40 @@ test("keeps an exact title first even when the query is also a person's name", a
   });
   const result = await searchTmdbWithVodAvailability("成龙", "test-key");
   assert.deepEqual(result.map((item) => item.id), [title.id, acted.id]);
+});
+
+for (const titleName of ["成龙", "成龙历险记"]) {
+  test(`keeps ${titleName} visible when lower-ranked person works are already cached`, async (t) => {
+    const title = movie(titleName);
+    const works = Array.from({ length: 20 }, (_, i) => movie(`合作作品${i}`));
+    setupSearch(t, {
+      titles: (url) => url.searchParams.get("query") === "成龙" ? [title] : [],
+      people: [{ id: 1, name: "周星驰" }, { id: 2, name: "成龙" }],
+      credits: { cast: works }, vod: [...works, title],
+    });
+    assert.equal((await searchTmdbWithVodAvailability("周星驰", "test-key")).length, 20);
+
+    const result = await searchTmdbWithVodAvailability("成龙", "test-key");
+    assert.equal(result.length, 20);
+    assert.ok(result.findIndex((item) => item.id === title.id) >= 0);
+    assert.ok(result.findIndex((item) => item.id === title.id) < 4);
+  });
+}
+
+test("checks the backup source for an earlier title before returning cached person works", async (t) => {
+  const title = movie("成龙");
+  const works = Array.from({ length: 20 }, (_, i) => movie(`备用合作作品${i}`));
+  const requests = setupSearch(t, {
+    titles: (url) => url.searchParams.get("query") === "成龙" ? [title] : [],
+    people: [{ id: 1, name: "周星驰" }, { id: 2, name: "成龙" }],
+    credits: { cast: works }, vod: works, backupVod: [title],
+  });
+  assert.equal((await searchTmdbWithVodAvailability("周星驰", "test-key")).length, 20);
+
+  const result = await searchTmdbWithVodAvailability("成龙", "test-key");
+  assert.equal(result.length, 20);
+  assert.equal(result[0].id, title.id);
+  assert.ok(requests.some((url) => url.hostname === "backup.vod.test"));
 });
 
 test("filters unreleased, unscored, missing-poster and unavailable person works", async (t) => {

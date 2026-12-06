@@ -61,14 +61,14 @@ export async function searchTmdbPersonCredits(
       score: scoreNames([person.name, person.original_name]),
     }));
 
-  if (!candidates.some((candidate) => candidate.score > 0)) {
+  if (!candidates.some((candidate) => candidate.score === 3)) {
     await Promise.all(candidates.map(async (candidate) => {
       const details = await request(`/person/${candidate.person.id}`);
-      candidate.score = scoreNames([
+      candidate.score = Math.max(candidate.score, scoreNames([
         details?.name,
         details?.original_name,
         ...(Array.isArray(details?.also_known_as) ? details.also_known_as : []),
-      ]);
+      ]));
     }));
   }
 

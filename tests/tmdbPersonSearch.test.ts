@@ -147,6 +147,25 @@ test("checks at most two aliases and bounds the total requests to four", async (
   assert.equal(requests.length, 4);
 });
 
+test("prefers an exact alias over another person's name prefix", async (t) => {
+  mockTmdb(t, (url) => {
+    if (url.pathname.endsWith("/search/person")) {
+      return { results: [
+        { id: 1, name: "星爷二世", popularity: 100 },
+        { id: 2, name: "周星驰", popularity: 10 },
+      ] };
+    }
+    if (url.pathname.endsWith("/combined_credits")) {
+      return { cast: [url.pathname.includes("/person/2/") ? movie : { ...movie, id: 101 }] };
+    }
+    return url.pathname.endsWith("/2")
+      ? { name: "周星驰", also_known_as: ["星爷"] } : { name: "星爷二世" };
+  });
+  const result = await searchTmdbPersonCredits("星爷", "test-key");
+  assert.deepEqual(result.items, [movie]);
+  assert.equal(result.requestCount, 4);
+});
+
 test("deduplicates cast and crew by media type and id and filters unrelated credits", async (t) => {
   const tv = { ...movie, media_type: "tv", name: "电视剧" };
   mockTmdb(t, (url) => url.pathname.endsWith("/search/person")

@@ -132,6 +132,24 @@ test("prefers an exact name over a popular prefix match and expands only one per
   assert.equal(requests.length, 2);
 });
 
+test("checks returned names before limiting candidates for detail requests", async (t) => {
+  const requests = mockTmdb(t, (url) => {
+    if (url.pathname.endsWith("/search/person")) {
+      return { results: [
+        { id: 6, name: "成龙二世", popularity: 100 },
+        { id: 7, name: "Other Person", popularity: 90 },
+        { id: 1, name: "成龙", popularity: 10 },
+      ] };
+    }
+    return url.pathname === "/3/person/1/combined_credits" ? { cast: [movie] } : {};
+  });
+  const result = await searchTmdbPersonCredits("成龙", "test-key");
+  assert.equal(result.matched, true);
+  assert.deepEqual(result.items, [movie]);
+  assert.equal(result.requestCount, 2);
+  assert.equal(requests.length, 2);
+});
+
 test("checks at most two aliases and bounds the total requests to four", async (t) => {
   const requests = mockTmdb(t, (url) => {
     if (url.pathname.endsWith("/search/person")) {

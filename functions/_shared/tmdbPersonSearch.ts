@@ -55,11 +55,12 @@ export async function searchTmdbPersonCredits(
   );
   const candidates = data.results
     .filter((person: any) => person && typeof person.id === "number" && !person.adult)
-    .slice(0, 2)
     .map((person: any) => ({
       person,
       score: scoreNames([person.name, person.original_name]),
-    }));
+    }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 2);
 
   if (!candidates.some((candidate) => candidate.score === 3)) {
     await Promise.all(candidates.map(async (candidate) => {

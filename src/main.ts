@@ -2,6 +2,7 @@ import "./polyfills";
 import "./index.css";
 import { getLang, setLang, t, type I18nKey, type UiLang } from "./i18n";
 import { icons } from "./icons";
+import { initTheme } from "./theme";
 import { initRouter, remountCurrentRoute } from "./router";
 import { pullSyncState } from "./sync";
 import {
@@ -347,6 +348,7 @@ async function checkForNewBundle(currentPath: string): Promise<void> {
 }
 
 function bootstrap() {
+  initTheme();
   const rootEl = document.getElementById("root");
   if (!rootEl) return;
 

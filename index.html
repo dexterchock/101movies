@@ -3,6 +3,25 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="color-scheme" content="dark" />
+    <script id="theme-init">
+      (function () {
+        if (typeof CSS === "undefined" || !CSS.supports("--theme", "0")) return;
+        var mode = "dark";
+        try {
+          var stored = window.localStorage.getItem("ui_theme");
+          if (stored === "light" || stored === "dark" || stored === "system") mode = stored;
+        } catch (e) {}
+        var theme = mode;
+        if (mode === "system") {
+          theme = typeof window.matchMedia === "function" && !window.matchMedia("(prefers-color-scheme: dark)").matches ? "light" : "dark";
+        }
+        document.documentElement.dataset.theme = theme;
+        document.querySelector('meta[name="theme-color"]').setAttribute("content", theme === "light" ? "#f7f7f7" : "#000000");
+        document.querySelector('meta[name="color-scheme"]').setAttribute("content", theme);
+      })();
+    </script>
     <link rel="preconnect" href="https://image.tmdb.org" />
     <link rel="dns-prefetch" href="https://image.tmdb.org" />
     <script>
@@ -179,8 +198,6 @@
     <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png?v=3" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3" />
     <link rel="manifest" href="/site.webmanifest" />
-    <meta name="theme-color" content="#000000" />
-    <meta name="color-scheme" content="dark" />
 
     <!-- Mobile / Smart TV App Capabilities -->
     <meta name="mobile-web-app-capable" content="yes" />

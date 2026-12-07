@@ -2,7 +2,7 @@ import "./polyfills";
 import "./index.css";
 import { getLang, setLang, t, type I18nKey, type UiLang } from "./i18n";
 import { icons } from "./icons";
-import { initTheme } from "./theme";
+import { getThemeMode, initTheme, setThemeMode, type ThemeMode } from "./theme";
 import { initRouter, remountCurrentRoute } from "./router";
 import { pullSyncState } from "./sync";
 import {
@@ -477,7 +477,55 @@ function bootstrap() {
     { passive: true }
   );
 
-  bottomNavWrap.append(bottomNav, langToggle);
+  const themeToggle = document.createElement("div");
+  themeToggle.className = "theme-toggle";
+  themeToggle.setAttribute("role", "group");
+
+  const themeIndicator = document.createElement("div");
+  themeIndicator.className = "theme-toggle-indicator";
+  themeIndicator.setAttribute("aria-hidden", "true");
+  themeToggle.appendChild(themeIndicator);
+
+  const THEME_OPTIONS: { id: ThemeMode; labelKey: I18nKey; icon: string }[] = [
+    { id: "light", labelKey: "theme.light", icon: icons.sun("theme-toggle-icon") },
+    { id: "dark", labelKey: "theme.dark", icon: icons.moon("theme-toggle-icon") },
+    { id: "system", labelKey: "theme.system", icon: icons.monitor("theme-toggle-icon") },
+  ];
+  const themeEntries = THEME_OPTIONS.map((opt) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "theme-toggle-btn";
+    btn.dataset.theme = opt.id;
+    btn.innerHTML = opt.icon;
+    btn.addEventListener("click", () => {
+      setThemeMode(opt.id);
+      updateThemeToggle();
+    });
+    themeToggle.appendChild(btn);
+    return { btn, opt };
+  });
+
+  function updateThemeToggle(animate = true) {
+    const mode = getThemeMode();
+    themeToggle.setAttribute("aria-label", t("theme.aria"));
+    applyIndicatorPosition(
+      themeIndicator,
+      `translate3d(${THEME_OPTIONS.findIndex((opt) => opt.id === mode) * 46}px, 0, 0)`,
+      animate
+    );
+    themeEntries.forEach(({ btn, opt }) => {
+      const label = t(opt.labelKey);
+      btn.title = label;
+      btn.setAttribute("aria-label", label);
+      btn.setAttribute("aria-pressed", String(opt.id === mode));
+      btn.classList.toggle("is-active", opt.id === mode);
+    });
+  }
+
+  const preferences = document.createElement("div");
+  preferences.className = "bottom-preferences";
+  preferences.append(langToggle, themeToggle);
+  bottomNavWrap.append(bottomNav, preferences);
   shell.append(bottomNavWrap, mainStage);
   rootEl.replaceChildren(shell);
 
@@ -494,9 +542,18 @@ function bootstrap() {
     const isMobileNav = window.innerWidth < 640;
     const navTabCount = NAV_ITEMS.length;
     const navTabGap = isMobileNav ? 4 : 8;
-    const navTabWidth = isMobileNav
+    let navTabWidth = isMobileNav
       ? Math.max(54, Math.min(72, Math.floor((window.innerWidth - 42) / navTabCount)))
       : Math.max(76, Math.min(132, Math.floor((window.innerWidth - 190) / navTabCount)));
+    if (themeToggle.offsetWidth > 0 && !isMobileNav) {
+      const wrapStyle = window.getComputedStyle(bottomNavWrap);
+      let availableWidth = bottomNavWrap.clientWidth -
+        parseFloat(wrapStyle.paddingLeft) - parseFloat(wrapStyle.paddingRight);
+      if (window.innerWidth >= 960) availableWidth -= preferences.offsetWidth + 10;
+      navTabWidth = Math.max(76, Math.min(132,
+        Math.floor((availableWidth - 14 - navTabGap * (navTabCount - 1)) / navTabCount)
+      ));
+    }
 
     bottomNav.setAttribute("aria-label", t("nav.aria"));
     indicator.classList.toggle("is-hidden", !hasActiveTab);
@@ -532,6 +589,7 @@ function bootstrap() {
       btn.setAttribute("aria-selected", String(active));
       btn.classList.toggle("is-active", active);
     });
+    updateThemeToggle(animate);
   }
 
   const handleViewportSync = () => {

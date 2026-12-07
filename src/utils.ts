@@ -189,14 +189,15 @@ export const GRID_ROWS_CLASS: Record<number, string> = {
 export function getGridLayout(
   width: number,
   height: number,
-  twoRowMobileHeader = false
+  twoRowMobileHeader = false,
+  extraBottomSpace = 0
 ): GridLayoutConfig {
   const px = width >= 768 ? 64 : width >= 640 ? 48 : 32;
   const colGap = width >= 768 ? 28 : width >= 640 ? 20 : 12;
   const rowGap = width >= 768 ? 20 : width >= 640 ? 16 : 10;
   const textH = width >= 640 ? 48 : 38;
   const topBarH = width >= 640 ? 66 : twoRowMobileHeader ? 96 : 50;
-  const botClear = width >= 768 ? 78 : width >= 640 ? 74 : 54;
+  const botClear = (width >= 768 ? 78 : width >= 640 ? 74 : 54) + extraBottomSpace;
   const py = width >= 768 ? 20 : width >= 640 ? 16 : 12;
 
   const availH = Math.max(160, height - topBarH - botClear - py * 2);
@@ -423,7 +424,10 @@ export function getResponsiveGridState(twoRowMobileHeader = false): ResponsiveGr
   const rawH =
     standaloneH ?? (typeof window !== "undefined" ? window.innerHeight : 720);
   const h = Math.max(320, rawH - getSafeAreaVerticalInset(w));
-  const layout = getGridLayout(w, h, twoRowMobileHeader);
+  const extraBottomSpace = typeof document !== "undefined"
+    ? parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue("--bottom-controls-extra")) || 0
+    : 0;
+  const layout = getGridLayout(w, h, twoRowMobileHeader, extraBottomSpace);
   return {
     colsPerRow: layout.cols,
     rowsPerPage: layout.rows,

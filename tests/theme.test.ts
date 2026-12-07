@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { transformSync } from "esbuild";
+import { getGridLayout } from "../src/utils";
 
 const themePath = new URL("../src/theme.ts", import.meta.url);
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
@@ -123,4 +124,11 @@ test("the actual early script applies the same rules before the fetch guard", ()
     runInNewContext(script, early.context);
     assert.deepEqual(early.metas, loadTheme(options).metas);
   }
+});
+
+test("extra bottom controls consume only grid content space", () => {
+  assert.deepEqual(getGridLayout(768, 700, false, 56), getGridLayout(768, 644));
+  assert.equal(getGridLayout(768, 555, false, 56).rows, 2);
+  assert.deepEqual(getGridLayout(768, 480, false, 56), { cols: 6, rows: 1 });
+  assert.deepEqual(getGridLayout(390, 844, false, 0), { cols: 2, rows: 2, maxGridHeight: 692 });
 });

@@ -1312,9 +1312,9 @@ svg {
   }
 }
 
-.sync-btn.is-paused html[data-theme="light"] .clear-history-btn,
+html[data-theme="light"] .clear-history-btn,
 html[data-theme="light"] .clear-history-btn:hover {
-  color: #b91c1c;
+  color: #991b1b;
   background-color: rgba(239, 68, 68, 0.08);
   border-color: rgba(185, 28, 28, 0.35);
 }
@@ -1338,7 +1338,7 @@ html[data-theme="light"] .sync-btn.is-paused:hover {
   border-color: rgba(133, 77, 14, 0.35);
 }
 
-.sync-btn-dot {
+.sync-btn.is-paused .sync-btn-dot {
   background-color: #facc15;
 }
 

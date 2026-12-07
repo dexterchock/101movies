@@ -8,7 +8,7 @@ let systemTheme: MediaQueryList | null = null;
 function applyTheme(): void {
   if (!supportsTheme) return;
   const theme = currentMode === "light" ||
-    (currentMode === "system" && systemTheme?.matches === false) ? "light" : "dark";
+    (currentMode === "system" && systemTheme?.matches === true) ? "light" : "dark";
   document.documentElement.dataset.theme = theme;
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "light" ? "#f7f7f7" : "#000000");
   document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", theme);
@@ -22,7 +22,7 @@ export function initTheme(): void {
     }
   } catch {}
   if (supportsTheme && typeof window.matchMedia === "function") {
-    systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
+    systemTheme = window.matchMedia("(prefers-color-scheme: light)");
     const onChange = () => {
       if (currentMode === "system") applyTheme();
     };

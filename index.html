@@ -15,7 +15,7 @@
         } catch (e) {}
         var theme = mode;
         if (mode === "system") {
-          theme = typeof window.matchMedia === "function" && !window.matchMedia("(prefers-color-scheme: dark)").matches ? "light" : "dark";
+          theme = typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
         }
         document.documentElement.dataset.theme = theme;
         document.querySelector('meta[name="theme-color"]').setAttribute("content", theme === "light" ? "#f7f7f7" : "#000000");

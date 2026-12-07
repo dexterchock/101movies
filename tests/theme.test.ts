@@ -9,12 +9,13 @@ const themePath = new URL("../src/theme.ts", import.meta.url);
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 
 function browser({ stored = null as string | null, dark = false, storageFails = false,
-  legacy = false, media = true, variables = true } = {}) {
+  legacy = false, media = true, variables = true, systemKnown = true } = {}) {
   const values = new Map<string, string>();
   if (stored !== null) values.set("ui_theme", stored);
   const root = { dataset: {} as Record<string, string> };
   const metas = new Map([ ["theme-color", "#000000"], ["color-scheme", "dark"] ]);
   let listener: (() => void) | undefined;
+  let requestedDark = true;
   const query = { matches: dark, ...(legacy
     ? { addListener(fn: () => void) { listener = fn; } }
     : { addEventListener(_event: string, fn: () => void) { listener = fn; } }) };
@@ -23,7 +24,11 @@ function browser({ stored = null as string | null, dark = false, storageFails = 
       getItem(key: string) { if (storageFails) throw Error("storage disabled"); return values.get(key) ?? null; },
       setItem(key: string, value: string) { if (storageFails) throw Error("storage disabled"); values.set(key, value); },
     },
-    ...(media ? { matchMedia: () => query } : {}),
+    ...(media ? { matchMedia: (text: string) => {
+      requestedDark = text.includes(": dark");
+      query.matches = systemKnown && (requestedDark ? dark : !dark);
+      return query;
+    } } : {}),
   };
   const document = {
     documentElement: root,
@@ -33,7 +38,10 @@ function browser({ stored = null as string | null, dark = false, storageFails = 
     },
   };
   const context = { window, document, CSS: { supports: () => variables } };
-  return { context, root, metas, values, changeSystem(next: boolean) { query.matches = next; listener?.(); } };
+  return { context, root, metas, values, changeSystem(next: boolean) {
+    query.matches = systemKnown && (requestedDark ? next : !next);
+    listener?.();
+  } };
 }
 
 function loadTheme(options: Parameters<typeof browser>[0] = {}) {
@@ -103,6 +111,20 @@ test("without CSS variables preserves dark rendering and the saved preference", 
   assert.notEqual(root.dataset.theme, "light");
   assert.equal(metas.get("color-scheme"), "dark");
   assert.equal(values.get("ui_theme"), "light");
+});
+
+test("unknown system color queries fall back to dark in runtime and the early script", () => {
+  const options = { stored: "system", systemKnown: false };
+  const runtime = loadTheme(options);
+  assert.equal(runtime.root.dataset.theme, "dark");
+  assert.equal(runtime.theme.getThemeMode(), "system");
+  const early = browser(options);
+  const script = html.match(/<script id="theme-init">([\s\S]*?)<\/script>/)?.[1];
+  assert.ok(script);
+  runInNewContext(script, early.context);
+  assert.equal(early.root.dataset.theme, "dark");
+  runtime.theme.setThemeMode("light");
+  assert.equal(runtime.root.dataset.theme, "light");
 });
 
 test("the actual early script applies the same rules before the fetch guard", () => {

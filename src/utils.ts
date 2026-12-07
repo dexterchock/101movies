@@ -424,9 +424,12 @@ export function getResponsiveGridState(twoRowMobileHeader = false): ResponsiveGr
   const rawH =
     standaloneH ?? (typeof window !== "undefined" ? window.innerHeight : 720);
   const h = Math.max(320, rawH - getSafeAreaVerticalInset(w));
-  const extraBottomSpace = typeof document !== "undefined"
-    ? parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue("--bottom-controls-extra")) || 0
-    : 0;
+  const extraBottomSpace =
+    typeof document !== "undefined"
+      ? parseFloat(
+          window.getComputedStyle(document.documentElement).getPropertyValue("--bottom-controls-extra")
+        ) || 0
+      : 0;
   const layout = getGridLayout(w, h, twoRowMobileHeader, extraBottomSpace);
   return {
     colsPerRow: layout.cols,

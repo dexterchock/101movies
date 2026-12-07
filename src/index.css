@@ -166,6 +166,12 @@ svg {
   pointer-events: none;
 }
 
+.bottom-preferences {
+  display: none;
+  align-items: center;
+  gap: 10px;
+}
+
 .bottom-nav {
   position: relative;
   display: flex;
@@ -229,7 +235,6 @@ svg {
 }
 
 @media (hover: hover) {
-
   .bottom-nav-link:hover:not(.is-active) {
     opacity: 1;
   }
@@ -267,7 +272,6 @@ svg {
 }
 
 @media (hover: hover) {
-
   .bottom-nav-link:hover .bottom-nav-link-inner {
     transform: scale(1.1);
   }
@@ -284,7 +288,6 @@ svg {
 }
 
 @media (max-width: 500px) {
-
   .bottom-nav-icon {
     display: none;
   }
@@ -343,6 +346,11 @@ svg {
   transition: color 500ms cubic-bezier(0.25, 1, 0.5, 1);
 }
 
+.theme-toggle-btn {
+  height: 33px;
+  padding: 0;
+}
+
 .lang-toggle-btn:focus-visible:not(.is-active),
 .theme-toggle-btn:focus-visible:not(.is-active) {
   color: #ffffff;
@@ -375,13 +383,17 @@ svg {
   transition: transform 500ms cubic-bezier(0.25, 1, 0.5, 1);
 }
 
+.theme-toggle-icon {
+  width: 16px;
+  height: 16px;
+}
+
 .lang-toggle-btn:focus-visible .lang-toggle-btn-label,
 .theme-toggle-btn:focus-visible .theme-toggle-icon {
   transform: scale(1.1);
 }
 
 @media (min-width: 640px) {
-
   .bottom-nav-wrap {
     align-items: center;
     gap: 10px;
@@ -416,13 +428,13 @@ svg {
     height: 18px;
   }
 
-  .lang-toggle {
+  .lang-toggle,
+  .bottom-preferences {
     display: flex;
   }
 }
 
 @media (hover: hover) and (min-width: 640px) {
-
   .lang-toggle-btn:hover:not(.is-active),
   .theme-toggle-btn:hover:not(.is-active) {
     color: #ffffff;
@@ -436,7 +448,6 @@ svg {
 }
 
 @media (min-width: 768px) {
-
   .bottom-nav-wrap {
     padding-bottom: 20px;
     padding-bottom: max(20px, calc(env(safe-area-inset-bottom, 0px) - 10px));
@@ -454,36 +465,6 @@ svg {
   .theme-toggle-btn {
     font-size: 14px;
   }
-}
-
-/* =========================================================
-   Browse Pages Layout & Top Control Bar
-   ========================================================= */
-
-.bottom-preferences {
-  display: none;
-  align-items: center;
-  gap: 10px;
-}
-
-.theme-toggle-btn {
-  height: 33px;
-  padding: 0;
-}
-
-.theme-toggle-icon {
-  width: 16px;
-  height: 16px;
-}
-
-@media (min-width: 640px) {
-
-  .bottom-preferences {
-    display: flex;
-  }
-}
-
-@media (min-width: 768px) {
 
   .theme-toggle-btn {
     height: 34px;
@@ -491,14 +472,12 @@ svg {
 }
 
 @supports (--theme: 0) {
-
   .bottom-preferences,
   .theme-toggle {
     display: flex;
   }
 
   @media (max-width: 959px) {
-
     :root {
       --bottom-controls-extra: 55px;
     }
@@ -515,12 +494,15 @@ svg {
   }
 
   @media (min-width: 768px) and (max-width: 959px) {
-
     :root {
       --bottom-controls-extra: 56px;
     }
   }
 }
+
+/* =========================================================
+   Browse Pages Layout & Top Control Bar
+   ========================================================= */
 
 .browse-page {
   display: flex;
@@ -569,7 +551,6 @@ svg {
 }
 
 @media (min-width: 520px) {
-
   .top-bar--collection {
     flex-wrap: nowrap;
   }
@@ -584,7 +565,6 @@ svg {
 }
 
 @media (min-width: 640px) {
-
   .top-bar {
     flex-wrap: nowrap;
     column-gap: 12px;
@@ -596,7 +576,6 @@ svg {
 }
 
 @media (min-width: 768px) {
-
   .top-bar {
     padding: 20px 32px 0 32px;
     padding-top: calc(20px + env(safe-area-inset-top, 0px));
@@ -1312,8 +1291,7 @@ svg {
   }
 }
 
-html[data-theme="light"] .clear-history-btn,
-html[data-theme="light"] .clear-history-btn:hover {
+html[data-theme="light"] .clear-history-btn {
   color: #991b1b;
   background-color: rgba(239, 68, 68, 0.08);
   border-color: rgba(185, 28, 28, 0.35);
@@ -1324,15 +1302,13 @@ html[data-theme="light"].no-focus-visible .clear-history-btn:focus {
   box-shadow: 0 0 0 2px #b91c1c;
 }
 
-html[data-theme="light"] .sync-btn.is-synced,
-html[data-theme="light"] .sync-btn.is-synced:hover {
+html[data-theme="light"] .sync-btn.is-synced {
   color: #166534;
   background-color: rgba(22, 163, 74, 0.08);
   border-color: rgba(22, 101, 52, 0.35);
 }
 
-html[data-theme="light"] .sync-btn.is-paused,
-html[data-theme="light"] .sync-btn.is-paused:hover {
+html[data-theme="light"] .sync-btn.is-paused {
   color: #854d0e;
   background-color: rgba(234, 179, 8, 0.1);
   border-color: rgba(133, 77, 14, 0.35);
@@ -1557,7 +1533,6 @@ html[data-theme="light"] .search-input::placeholder {
 }
 
 @supports (padding-bottom: calc(66px + max(0px, env(safe-area-inset-bottom, 0px) - 22px))) {
-
   .browse-stage {
     padding-bottom: calc(66px + max(0px, env(safe-area-inset-bottom, 0px) - 22px));
     padding-bottom: calc(66px + var(--bottom-controls-extra) + max(0px, env(safe-area-inset-bottom, 0px) - 22px));
@@ -1571,7 +1546,6 @@ html[data-theme="light"] .search-input::placeholder {
   }
 
   @supports (padding-bottom: calc(90px + max(0px, env(safe-area-inset-bottom, 0px) - 26px))) {
-
     .browse-stage {
       padding-bottom: calc(90px + max(0px, env(safe-area-inset-bottom, 0px) - 26px));
       padding-bottom: calc(90px + var(--bottom-controls-extra) + max(0px, env(safe-area-inset-bottom, 0px) - 26px));
@@ -1586,7 +1560,6 @@ html[data-theme="light"] .search-input::placeholder {
   }
 
   @supports (padding-bottom: calc(98px + max(0px, env(safe-area-inset-bottom, 0px) - 30px))) {
-
     .browse-stage {
       padding-bottom: calc(98px + max(0px, env(safe-area-inset-bottom, 0px) - 30px));
       padding-bottom: calc(98px + var(--bottom-controls-extra) + max(0px, env(safe-area-inset-bottom, 0px) - 30px));
@@ -3942,8 +3915,7 @@ html[data-theme="light"] .search-contact-icon {
   border-color: rgba(56, 189, 248, 0.4);
 }
 
-html[data-theme="light"] .server-pill.is-high-ping:not(.is-selected),
-html[data-theme="light"] .server-pill.is-high-ping:not(.is-selected):hover {
+html[data-theme="light"] .server-pill.is-high-ping:not(.is-selected) {
   color: #b91c1c;
   background-color: rgba(239, 68, 68, 0.08);
   border-color: rgba(185, 28, 28, 0.35);
@@ -5302,8 +5274,7 @@ html[data-theme="light"] .sync-status-banner.is-paused {
   transform: scale(1.06);
 }
 
-html[data-theme="light"] .sync-choice-btn--danger,
-html[data-theme="light"] .sync-choice-btn--danger:hover {
+html[data-theme="light"] .sync-choice-btn--danger {
   color: #b91c1c;
   background-color: rgba(239, 68, 68, 0.08);
   border-color: rgba(185, 28, 28, 0.35);
@@ -5507,9 +5478,9 @@ html[data-theme="light"] .sync-choice-btn--danger:hover {
     background-color: #f4f4f5;
   }
 
-html[data-theme="light"] .move-action-btn--primary:hover {
-  background-color: #262626;
-}
+  html[data-theme="light"] .move-action-btn--primary:hover {
+    background-color: #262626;
+  }
 }
 
 .move-action-btn--primary:focus-visible {
@@ -5787,14 +5758,6 @@ html.no-focus-visible .media-card-remove {
   -webkit-backface-visibility: visible !important;
 }
 
-html.no-focus-visible .back-btn:focus {
-  transform: none !important;
-  transition: none !important;
-  will-change: auto !important;
-  backface-visibility: visible !important;
-  -webkit-backface-visibility: visible !important;
-}
-
 html.no-focus-visible .pill-arrow-icon,
 html.no-focus-visible .page-nav-icon,
 html.no-focus-visible .clear-history-btn-inner,
@@ -5915,11 +5878,6 @@ html.no-focus-visible .douban-btn:focus .player-action-btn-inner {
   transform: scale(1.07);
 }
 
-html.no-focus-visible .manual-search-submit:focus {
-  box-shadow: 0 0 0 2px #121212, 0 0 0 4px rgba(255, 255, 255, 0.85);
-  box-shadow: 0 0 0 2px rgb(var(--panel-rgb)), 0 0 0 4px rgba(var(--fg-rgb), 0.85);
-}
-
 html.no-focus-visible .manual-search-submit:focus .manual-search-submit-inner {
   transform: scale(1.06);
 }
@@ -6029,7 +5987,6 @@ html.ios-standalone .modal-backdrop {
   html[lang="en"] .bottom-nav-link-inner > span,
   .imdb-btn .player-action-btn-inner > span,
   .lang-toggle-btn[data-lang="en"] .lang-toggle-btn-label,
-  .theme-toggle-btn[data-lang="en"] .theme-toggle-icon,
   .pill-track--year .pill-btn-label {
     text-box-trim: trim-both;
     text-box-edge: cap alphabetic;
@@ -6381,16 +6338,13 @@ html.ios-standalone .modal-backdrop {
   }
 
   @media (min-width: 640px) {
-
     .bottom-preferences > .theme-toggle {
       margin-left: 10px;
     }
   }
 
   @supports (--theme: 0) {
-
     @media (max-width: 959px) {
-
       .bottom-nav-wrap > .bottom-preferences {
         margin-left: 0;
         margin-bottom: 8px;

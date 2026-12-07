@@ -7,10 +7,15 @@ let systemTheme: MediaQueryList | null = null;
 
 function applyTheme(): void {
   if (!supportsTheme) return;
-  const theme = currentMode === "light" ||
-    (currentMode === "system" && systemTheme?.matches === true) ? "light" : "dark";
+  const theme =
+    currentMode === "light" || (currentMode === "system" && systemTheme?.matches)
+      ? "light"
+      : "dark";
   document.documentElement.dataset.theme = theme;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "light" ? "#f7f7f7" : "#000000");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute(
+    "content",
+    theme === "light" ? "#f7f7f7" : "#000000"
+  );
   document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", theme);
 }
 

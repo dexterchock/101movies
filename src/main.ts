@@ -542,18 +542,20 @@ function bootstrap() {
     const isMobileNav = window.innerWidth < 640;
     const navTabCount = NAV_ITEMS.length;
     const navTabGap = isMobileNav ? 4 : 8;
-    let navTabWidth = isMobileNav
-      ? Math.max(54, Math.min(72, Math.floor((window.innerWidth - 42) / navTabCount)))
-      : Math.max(76, Math.min(132, Math.floor((window.innerWidth - 190) / navTabCount)));
-    if (themeToggle.offsetWidth > 0 && !isMobileNav) {
+    let navAvailableWidth = window.innerWidth - (isMobileNav ? 42 : 190);
+    if (!isMobileNav && themeToggle.offsetWidth > 0) {
       const wrapStyle = window.getComputedStyle(bottomNavWrap);
-      let availableWidth = bottomNavWrap.clientWidth -
-        parseFloat(wrapStyle.paddingLeft) - parseFloat(wrapStyle.paddingRight);
-      if (window.innerWidth >= 960) availableWidth -= preferences.offsetWidth + 10;
-      navTabWidth = Math.max(76, Math.min(132,
-        Math.floor((availableWidth - 14 - navTabGap * (navTabCount - 1)) / navTabCount)
-      ));
+      navAvailableWidth = bottomNavWrap.clientWidth -
+        parseFloat(wrapStyle.paddingLeft) - parseFloat(wrapStyle.paddingRight) -
+        14 - navTabGap * (navTabCount - 1);
+      if (wrapStyle.flexDirection === "row") {
+        navAvailableWidth -= preferences.offsetWidth + 10;
+      }
     }
+    const navTabWidth = Math.max(
+      isMobileNav ? 54 : 76,
+      Math.min(isMobileNav ? 72 : 132, Math.floor(navAvailableWidth / navTabCount))
+    );
 
     bottomNav.setAttribute("aria-label", t("nav.aria"));
     indicator.classList.toggle("is-hidden", !hasActiveTab);

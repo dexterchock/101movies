@@ -1,55 +1,83 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { transformSync } from "esbuild";
 import { getGridLayout } from "../src/utils";
 
-const themePath = new URL("../src/theme.ts", import.meta.url);
+const themeCode = transformSync(
+  readFileSync(new URL("../src/theme.ts", import.meta.url), "utf8"),
+  { loader: "ts", format: "cjs" }
+).code;
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+const themeInitScript = html.match(/<script id="theme-init">([\s\S]*?)<\/script>/)?.[1];
 
-function browser({ stored = null as string | null, dark = false, storageFails = false,
-  legacy = false, media = true, variables = true, systemKnown = true } = {}) {
+function browser({
+  stored = null as string | null,
+  dark = false,
+  storageFails = false,
+  legacy = false,
+  media = true,
+  variables = true,
+  systemKnown = true,
+} = {}) {
   const values = new Map<string, string>();
   if (stored !== null) values.set("ui_theme", stored);
   const root = { dataset: {} as Record<string, string> };
-  const metas = new Map([ ["theme-color", "#000000"], ["color-scheme", "dark"] ]);
+  const metas = new Map([
+    ["theme-color", "#000000"],
+    ["color-scheme", "dark"],
+  ]);
   let listener: (() => void) | undefined;
   let requestedDark = true;
-  const query = { matches: dark, ...(legacy
-    ? { addListener(fn: () => void) { listener = fn; } }
-    : { addEventListener(_event: string, fn: () => void) { listener = fn; } }) };
+  const query = {
+    matches: false,
+    ...(legacy
+      ? { addListener(fn: () => void) { listener = fn; } }
+      : { addEventListener(_event: string, fn: () => void) { listener = fn; } }),
+  };
   const window = {
     localStorage: {
-      getItem(key: string) { if (storageFails) throw Error("storage disabled"); return values.get(key) ?? null; },
-      setItem(key: string, value: string) { if (storageFails) throw Error("storage disabled"); values.set(key, value); },
+      getItem(key: string) {
+        if (storageFails) throw Error("storage disabled");
+        return values.get(key) ?? null;
+      },
+      setItem(key: string, value: string) {
+        if (storageFails) throw Error("storage disabled");
+        values.set(key, value);
+      },
     },
-    ...(media ? { matchMedia: (text: string) => {
-      requestedDark = text.includes(": dark");
-      query.matches = systemKnown && (requestedDark ? dark : !dark);
-      return query;
-    } } : {}),
+    ...(media ? {
+      matchMedia(text: string) {
+        requestedDark = text.includes(": dark");
+        query.matches = systemKnown && (requestedDark ? dark : !dark);
+        return query;
+      },
+    } : {}),
   };
   const document = {
     documentElement: root,
     querySelector(selector: string) {
       const name = selector.match(/name=["']([^"']+)/)?.[1];
-      return name && metas.has(name) ? { setAttribute(_key: string, value: string) { metas.set(name, value); } } : null;
+      return name && metas.has(name)
+        ? { setAttribute(_key: string, value: string) { metas.set(name, value); } }
+        : null;
     },
   };
   const context = { window, document, CSS: { supports: () => variables } };
-  return { context, root, metas, values, changeSystem(next: boolean) {
-    query.matches = systemKnown && (requestedDark ? next : !next);
-    listener?.();
-  } };
+  return {
+    context, root, metas, values,
+    changeSystem(next: boolean) {
+      query.matches = systemKnown && (requestedDark ? next : !next);
+      listener?.();
+    },
+  };
 }
 
 function loadTheme(options: Parameters<typeof browser>[0] = {}) {
-  assert.ok(existsSync(themePath), "theme runtime exists");
   const env = browser(options);
   const module = { exports: {} as typeof import("../src/theme") };
-  const code = transformSync(readFileSync(themePath, "utf8"), { loader: "ts", format: "cjs" }).code;
-  runInNewContext(code, { ...env.context, module, exports: module.exports });
+  runInNewContext(themeCode, { ...env.context, module, exports: module.exports });
   module.exports.initTheme();
   return { ...env, theme: module.exports };
 }
@@ -119,23 +147,21 @@ test("unknown system color queries fall back to dark in runtime and the early sc
   assert.equal(runtime.root.dataset.theme, "dark");
   assert.equal(runtime.theme.getThemeMode(), "system");
   const early = browser(options);
-  const script = html.match(/<script id="theme-init">([\s\S]*?)<\/script>/)?.[1];
-  assert.ok(script);
-  runInNewContext(script, early.context);
+  assert.ok(themeInitScript);
+  runInNewContext(themeInitScript, early.context);
   assert.equal(early.root.dataset.theme, "dark");
   runtime.theme.setThemeMode("light");
   assert.equal(runtime.root.dataset.theme, "light");
 });
 
 test("the actual early script applies the same rules before the fetch guard", () => {
-  const script = html.match(/<script id="theme-init">([\s\S]*?)<\/script>/)?.[1];
-  assert.ok(script, "isolated theme-init script exists");
+  assert.ok(themeInitScript, "isolated theme-init script exists");
   assert.ok(html.indexOf('name="theme-color"') < html.indexOf('id="theme-init"'));
   assert.ok(html.indexOf('id="theme-init"') < html.indexOf('typeof window.fetch'));
   for (const stored of [null, "invalid", "light", "dark", "system"]) {
     for (const dark of [false, true]) {
       const early = browser({ stored, dark });
-      runInNewContext(script, early.context);
+      runInNewContext(themeInitScript, early.context);
       const runtime = loadTheme({ stored, dark });
       assert.equal(early.root.dataset.theme, runtime.root.dataset.theme);
       assert.deepEqual(early.metas, runtime.metas);
@@ -143,7 +169,7 @@ test("the actual early script applies the same rules before the fetch guard", ()
   }
   for (const options of [{ stored: "light", variables: false }, { stored: "system", media: false }, { storageFails: true }]) {
     const early = browser(options);
-    runInNewContext(script, early.context);
+    runInNewContext(themeInitScript, early.context);
     assert.deepEqual(early.metas, loadTheme(options).metas);
   }
 });

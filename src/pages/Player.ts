@@ -1964,7 +1964,7 @@ export function mount(
 
       const msg = document.createElement("p");
       msg.style.cssText =
-        "margin:0;font-size:13px;color:rgba(255,255,255,0.5);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;";
+        "margin:0;font-size:13px;color:rgba(255,255,255,0.5);color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;";
       msg.textContent = t("player.noStreams");
 
       const retryBtn = document.createElement("button");
@@ -2229,7 +2229,7 @@ export function mount(
           <span class="episodes-trigger-inner">
             ${icons.layers("", 14)}
             <span>${escapeHtml(triggerTitle)}</span>
-            <span class="tabular-nums" style="font-family:ui-monospace,monospace;font-size:12px;line-height:1;color:rgba(0,0,0,0.65)">${
+            <span class="tabular-nums" style="font-family:ui-monospace,monospace;font-size:12px;line-height:1;color:rgba(0,0,0,0.65);color:rgba(var(--active-fg-rgb),0.65)">${
               derived.safeEpisodeIndex + 1
             }/${derived.episodes.length}</span>
             ${icons.chevronUp("", 14)}
@@ -2306,12 +2306,12 @@ export function mount(
           : t("player.selectEpisode");
         const headerCountHtml = isManualPickerOpen
           ? ""
-          : `<span class="tabular-nums" style="font-size:12px;font-family:ui-monospace,monospace;color:rgba(255,255,255,0.5);flex-shrink:0">&middot; ${escapeHtml(
+          : `<span class="tabular-nums" style="font-size:12px;font-family:ui-monospace,monospace;color:rgba(255,255,255,0.5);color:var(--text-muted);flex-shrink:0">&middot; ${escapeHtml(
               t("player.epsCount", { count: popoverEpisodes.length })
             )}</span>`;
         header.innerHTML = `
           <div style="display:flex;align-items:center;gap:8px;min-width:0">
-            <span style="font-size:14px;font-weight:700;color:#ffffff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(
+            <span style="font-size:14px;font-weight:700;color:#ffffff;color:rgb(var(--fg-rgb));overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(
               headerTitleText
             )}</span>
             ${headerCountHtml}

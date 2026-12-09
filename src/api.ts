@@ -24,7 +24,7 @@ declare const __VOD_API_VERSION__: string | undefined;
 const VOD_API_VERSION =
   typeof __VOD_API_VERSION__ === "string" && __VOD_API_VERSION__
     ? __VOD_API_VERSION__
-    : "15";
+    : "16";
 
 declare const __TMDB_DETAILS_VERSION__: string | undefined;
 const TMDB_DETAILS_VERSION =

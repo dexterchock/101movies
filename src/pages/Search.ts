@@ -16,8 +16,10 @@ import {
   renderSkeletonCards,
 } from "../utils";
 import type { ViewCleanup } from "./Home";
+import authorNoteRaw from "../../NOTE.txt?raw";
 
 const CONTACT_EMAIL = "helloworld.sandbox875@passinbox.com";
+const AUTHOR_NOTE = authorNoteRaw.trim();
 
 interface PulseStats {
   views: number;
@@ -579,6 +581,18 @@ export function mount(container: HTMLElement): ViewCleanup {
       });
 
       pulseWrap.appendChild(contactBtn);
+      if (AUTHOR_NOTE) {
+        const noteRow = document.createElement("div");
+        noteRow.className = "search-author-note";
+        noteRow.innerHTML = icons.messageSquare("search-note-icon", 16);
+
+        const noteText = document.createElement("span");
+        noteText.className = "search-note-text";
+        noteText.textContent = AUTHOR_NOTE;
+        noteRow.appendChild(noteText);
+
+        pulseWrap.appendChild(noteRow);
+      }
       emptyWrap.appendChild(pulseWrap);
     }
     stage.replaceChildren(emptyWrap);

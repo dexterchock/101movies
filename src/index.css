@@ -2306,6 +2306,31 @@ svg {
   color: #ffffff;
 }
 
+.search-author-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 18px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  text-align: left;
+}
+
+.search-note-icon {
+  color: rgba(255, 255, 255, 0.46);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.search-note-text {
+  font-size: 13.5px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.78);
+  letter-spacing: 0.005em;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 @media (min-width: 640px) {
   .search-pulse-header {
     padding: 15px 24px;
@@ -2338,6 +2363,14 @@ svg {
 
   .search-contact-text {
     font-size: 15px;
+  }
+
+  .search-author-note {
+    padding: 16px 24px;
+  }
+
+  .search-note-text {
+    font-size: 14.5px;
   }
 }
 
@@ -5608,6 +5641,10 @@ html.ios-standalone .modal-backdrop {
 
   .search-contact-btn > * + * {
     margin-left: 12px;
+  }
+
+  .search-author-note > * + * {
+    margin-left: 10px;
   }
 
   .top-bar-right > * + * {

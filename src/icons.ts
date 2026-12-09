@@ -174,4 +174,10 @@ export const icons = {
     ),
   check: (className = "", size = 14) =>
     svg(`<polyline points="20 6 9 17 4 12"/>`, className, { size }),
+  messageSquare: (className = "", size = 16) =>
+    svg(
+      `<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>`,
+      className,
+      { size }
+    ),
 };

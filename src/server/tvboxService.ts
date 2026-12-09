@@ -4349,6 +4349,7 @@ export interface CatalogResolveHooks {
     mediaType: "movie" | "tv";
     isAnimation?: boolean;
     hasMultipleSeasons?: boolean;
+    tmdbSeasons?: TmdbSeasonMeta[];
     targetYear?: string;
     originCountries?: string[];
     originalLanguage?: string;
@@ -4638,6 +4639,7 @@ export async function resolveStreamsForMedia(params: {
       mediaType: type,
       isAnimation: meta.isAnimation,
       hasMultipleSeasons,
+      tmdbSeasons: meta.seasons,
       targetYear: releaseYear,
       originCountries: meta.originCountries,
       originalLanguage: meta.originalLanguage,

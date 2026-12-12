@@ -73,6 +73,7 @@ export function createPlayerControls(
   let speedHold: {
     source: SpeedHoldSource;
     startedAt: number;
+    rate: number;
     returnRate: number | null;
   } | null = null;
   let pointerOverBar = false;
@@ -612,7 +613,12 @@ export function createPlayerControls(
 
   const startSpeedHold = (source: SpeedHoldSource): boolean => {
     if (destroyed || speedHold || video.paused || video.ended) return false;
-    speedHold = { source, startedAt: performance.now(), returnRate: null };
+    speedHold = {
+      source,
+      startedAt: performance.now(),
+      rate: video.playbackRate,
+      returnRate: null,
+    };
     speedHoldTimer = setTimeout(() => {
       speedHoldTimer = null;
       if (!speedHold || video.paused || video.ended) {
@@ -620,7 +626,8 @@ export function createPlayerControls(
         return;
       }
       speedHold.returnRate = video.playbackRate;
-      video.playbackRate = Math.max(video.playbackRate, 2);
+      speedHold.rate = Math.max(video.playbackRate, 2);
+      video.playbackRate = speedHold.rate;
       syncRightControls();
       showControls(true);
     }, SPEED_HOLD_DELAY_MS);
@@ -1270,7 +1277,7 @@ export function createPlayerControls(
   const onVideoPlay = () => {
     isBuffering = false;
     if (speedHold !== null && speedHold.returnRate !== null) {
-      video.playbackRate = Math.max(speedHold.returnRate, 2);
+      video.playbackRate = speedHold.rate;
     }
     syncPlaybackStatusVisual();
     showControls(true);

@@ -253,7 +253,11 @@ export function createPlayerControls(
       "click",
       (e) => {
         e.stopPropagation();
-        video.playbackRate = rate;
+        if (speedHold !== null && speedHold.returnRate !== null) {
+          speedHold.returnRate = rate;
+        } else {
+          video.playbackRate = rate;
+        }
         closeMenu();
         syncState();
         showControls(true);
@@ -348,8 +352,15 @@ export function createPlayerControls(
   const showControls = (keepOpen = false) => {
     if (destroyed) return;
     clearControlsTimer();
+    const speedHoldActive =
+      speedHold !== null && speedHold.returnRate !== null;
     const pinned =
-      video.paused || video.ended || isDraggingSeek || menuOpen || pointerOverBar;
+      video.paused ||
+      video.ended ||
+      isDraggingSeek ||
+      menuOpen ||
+      pointerOverBar ||
+      speedHoldActive;
 
     if (keepOpen || pinned) {
       setControlsVisibleClass(true);
@@ -362,7 +373,8 @@ export function createPlayerControls(
             !video.ended &&
             !isDraggingSeek &&
             !menuOpen &&
-            !pointerOverBar
+            !pointerOverBar &&
+            !(speedHold !== null && speedHold.returnRate !== null)
           ) {
             setControlsVisibleClass(false);
           }
@@ -400,6 +412,9 @@ export function createPlayerControls(
 
   const openMenu = (focusFirst = false) => {
     if (menuOpen) return;
+    if (speedHold !== null && speedHold.returnRate === null) {
+      cancelSpeedHold();
+    }
     menuOpen = true;
     syncRightControls();
     menuEl.hidden = false;
@@ -481,13 +496,14 @@ export function createPlayerControls(
     danmakuBtn.title = dmLabel;
 
     const rate = video.playbackRate || 1;
+    const selectedRate = speedHold?.returnRate ?? rate;
     speedBtn.textContent = `${rate}x`;
     speedBtn.classList.toggle("is-active", Math.abs(rate - 1) >= 0.01);
     speedBtn.setAttribute("aria-label", t("player.speedAria"));
     speedBtn.title = t("player.speedAria");
 
     speedPills.forEach((item) => {
-      const isCurrent = Math.abs(item.rate - rate) < 0.01;
+      const isCurrent = Math.abs(item.rate - selectedRate) < 0.01;
       item.btn.classList.toggle("is-active", isCurrent);
       item.btn.setAttribute("aria-pressed", String(isCurrent));
     });
@@ -1193,6 +1209,9 @@ export function createPlayerControls(
   // Sync with HTMLMediaElement lifecycle events
   const onVideoPlay = () => {
     isBuffering = false;
+    if (speedHold !== null && speedHold.returnRate !== null) {
+      video.playbackRate = Math.max(speedHold.returnRate, 2);
+    }
     syncPlaybackStatusVisual();
     showControls(true);
   };

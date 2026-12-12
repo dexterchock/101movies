@@ -1,4 +1,5 @@
 import type HlsType from "hls.js";
+import { isDesktopPointerEnvironment } from "../utils";
 import {
   buildVodProxyUrl,
   getBackupVodProxyUrl,
@@ -314,6 +315,8 @@ export function createHlsPlayer(
   const desktopDanmaku = isDesktopDanmakuSupported();
   const desktopUpscale = isDesktopUpscaleSupported();
   const desktopSeekPreview = isDesktopSeekPreviewSupported();
+  const desktopSpeedHold = isDesktopPointerEnvironment();
+  let rightKeyMode: "seek" | "hold" | "consumed" | null = null;
   let danmakuActive = Boolean(options.danmakuEnabled);
   let isUpscaleMode = desktopUpscale ? readUpscalePreference() : false;
   let resumeUpscaleAfterPip = false;
@@ -440,6 +443,7 @@ export function createHlsPlayer(
   };
 
   const toggleNormalFullscreen = () => {
+    controls?.cancelSpeedHold();
     const fsEl = getFullscreenElement();
     if (fsEl) {
       exitingAllFullscreen = true;
@@ -513,6 +517,7 @@ export function createHlsPlayer(
 
   const togglePip = () => {
     if (destroyed) return;
+    controls?.cancelSpeedHold();
     const v = video as any;
     // Prefer WebKit Presentation Mode on iOS Safari / iOS PWA / macOS Safari
     // so PiP triggers synchronously inside the tap gesture.
@@ -778,6 +783,7 @@ export function createHlsPlayer(
 
   const startPlayback = async () => {
     if (destroyed || !normalizedSrc) return;
+    controls?.cancelSpeedHold();
     const gen = ++playbackGen;
     initialSeekApplied = false;
     destroyHlsInstance();
@@ -963,6 +969,7 @@ export function createHlsPlayer(
   video.addEventListener(
     "enterpictureinpicture",
     () => {
+      controls?.cancelSpeedHold();
       if (isUpscaleMode) {
         suspendUpscaleForPip();
         const fsEl = getFullscreenElement();
@@ -986,6 +993,7 @@ export function createHlsPlayer(
   video.addEventListener(
     "webkitpresentationmodechanged",
     () => {
+      controls?.cancelSpeedHold();
       if ((video as any).webkitPresentationMode === "picture-in-picture") {
         if (isUpscaleMode) {
           suspendUpscaleForPip();
@@ -1029,6 +1037,7 @@ export function createHlsPlayer(
   video.addEventListener(
     "webkitendfullscreen",
     () => {
+      controls?.cancelSpeedHold();
       controls?.syncState();
       controls?.showControls(true);
     },
@@ -1036,6 +1045,7 @@ export function createHlsPlayer(
   );
 
   const handleFullscreenChange = () => {
+    controls?.cancelSpeedHold();
     const fsEl = getFullscreenElement();
     if (exitingAllFullscreen) {
       if (!fsEl) {
@@ -1062,41 +1072,107 @@ export function createHlsPlayer(
     signal,
   });
 
+  const canHandlePlaybackKey = (e: KeyboardEvent): boolean => {
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return false;
+    const activeEl = (document.activeElement || e.target) as HTMLElement | null;
+    const tag = activeEl?.tagName?.toLowerCase();
+    if (
+      tag === "input" ||
+      tag === "textarea" ||
+      tag === "select" ||
+      activeEl?.isContentEditable
+    ) {
+      return false;
+    }
+    const isInteractiveControl =
+      tag === "button" ||
+      tag === "a" ||
+      Boolean(
+        activeEl?.closest(
+          ".player-bottom-bar, .back-btn, .episodes-popover, .modal-backdrop, .pctrl-menu, .pctrl-progress"
+        )
+      );
+    const inPlayerControls = Boolean(
+      activeEl?.closest(".pctrl-menu, .pctrl-bar")
+    );
+    if (
+      (!(document.fullscreenElement || (document as any).webkitFullscreenElement) &&
+        isInteractiveControl &&
+        (e.code === "Space" || e.code === "ArrowLeft" || e.code === "ArrowRight")) ||
+      (inPlayerControls &&
+        (e.code === "Space" || e.code === "ArrowLeft" || e.code === "ArrowRight"))
+    ) {
+      return false;
+    }
+    return true;
+  };
+
+  const seekForward = () => {
+    const dur =
+      Number.isFinite(video.duration) && video.duration > 0
+        ? video.duration
+        : Infinity;
+    video.currentTime = Math.min(dur, video.currentTime + 10);
+    controls?.syncState();
+    controls?.showControls(true);
+  };
+
+  // Keep an owned right-arrow press away from focused controls and page navigation.
   window.addEventListener(
     "keydown",
     (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const activeEl = (document.activeElement || e.target) as HTMLElement | null;
-      const tag = activeEl?.tagName?.toLowerCase();
-      if (
-        tag === "input" ||
-        tag === "textarea" ||
-        tag === "select" ||
-        activeEl?.isContentEditable
-      ) {
-        return;
+      if (e.code !== "ArrowRight" || !rightKeyMode || !e.repeat) return;
+      if (rightKeyMode === "seek") {
+        if (video.paused) seekForward();
+        else rightKeyMode = "consumed";
       }
-      const isInteractiveControl =
-        tag === "button" ||
-        tag === "a" ||
-        Boolean(
-          activeEl?.closest(
-            ".player-bottom-bar, .back-btn, .episodes-popover, .modal-backdrop, .pctrl-menu, .pctrl-progress"
-          )
-        );
-      const inPlayerControls = Boolean(
-        activeEl?.closest(".pctrl-menu, .pctrl-bar")
-      );
-      if (
-        (!(document.fullscreenElement || (document as any).webkitFullscreenElement) &&
-          isInteractiveControl &&
-          (e.code === "Space" || e.code === "ArrowLeft" || e.code === "ArrowRight")) ||
-        (inPlayerControls &&
-          (e.code === "Space" || e.code === "ArrowLeft" || e.code === "ArrowRight"))
-      ) {
-        return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    },
+    { capture: true, signal }
+  );
+  window.addEventListener(
+    "keyup",
+    (e: KeyboardEvent) => {
+      if (e.code !== "ArrowRight" || !rightKeyMode) return;
+      const mode = rightKeyMode;
+      rightKeyMode = null;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (mode === "hold" && controls?.finishSpeedHold("keyboard") === "short") {
+        seekForward();
       }
+    },
+    { capture: true, signal }
+  );
+  video.addEventListener(
+    "play",
+    () => {
+      if (rightKeyMode === "seek") rightKeyMode = "consumed";
+    },
+    { signal }
+  );
+  // A keyup may be suppressed when the page loses focus. Drop ownership so
+  // the next ArrowRight press can start a fresh seek or speed hold.
+  window.addEventListener(
+    "blur",
+    () => {
+      rightKeyMode = null;
+    },
+    { signal }
+  );
+  document.addEventListener(
+    "visibilitychange",
+    () => {
+      if (document.hidden) rightKeyMode = null;
+    },
+    { signal }
+  );
+
+  window.addEventListener(
+    "keydown",
+    (e: KeyboardEvent) => {
+      if (!canHandlePlaybackKey(e)) return;
 
       const keyCode = e.keyCode || (e as any).which || 0;
       if (e.code === "Space" || e.code === "MediaPlayPause" || keyCode === 10252) {
@@ -1118,19 +1194,25 @@ export function createHlsPlayer(
         keyCode === 417
       ) {
         e.preventDefault();
-        const dur =
-          Number.isFinite(video.duration) && video.duration > 0
-            ? video.duration
-            : Infinity;
-        video.currentTime = Math.min(dur, video.currentTime + 10);
-        controls?.syncState();
-        controls?.showControls(true);
+        if (e.code === "ArrowRight" && desktopSpeedHold) {
+          if (e.repeat) return;
+          if (video.paused || video.ended) {
+            rightKeyMode = "seek";
+            seekForward();
+          } else {
+            rightKeyMode = controls?.startSpeedHold("keyboard") ? "hold" : "consumed";
+          }
+        } else {
+          controls?.cancelSpeedHold();
+          seekForward();
+        }
       } else if (
         e.code === "ArrowLeft" ||
         e.code === "MediaRewind" ||
         keyCode === 412
       ) {
         e.preventDefault();
+        controls?.cancelSpeedHold();
         video.currentTime = Math.max(0, video.currentTime - 10);
         controls?.syncState();
         controls?.showControls(true);

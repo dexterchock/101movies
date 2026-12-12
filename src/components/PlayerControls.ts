@@ -31,10 +31,16 @@ export interface PlayerControlsController {
   setSeekPreviewState: (state: SeekPreviewState) => void;
   isMenuOpen: () => boolean;
   closeMenu: () => void;
+  startSpeedHold: (source: SpeedHoldSource) => boolean;
+  finishSpeedHold: (source: SpeedHoldSource) => "short" | "long" | "none";
+  cancelSpeedHold: () => void;
   destroy: () => void;
 }
 
+type SpeedHoldSource = "keyboard" | "touch";
+
 const SPEED_OPTIONS = [2, 1.5, 1.25, 1, 0.75];
+const SPEED_HOLD_DELAY_MS = 500;
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
@@ -62,6 +68,12 @@ export function createPlayerControls(
   let destroyed = false;
   let controlsTimer: ReturnType<typeof setTimeout> | null = null;
   let singleClickTimer: ReturnType<typeof setTimeout> | null = null;
+  let speedHoldTimer: ReturnType<typeof setTimeout> | null = null;
+  let speedHold: {
+    source: SpeedHoldSource;
+    startedAt: number;
+    returnRate: number | null;
+  } | null = null;
   let pointerOverBar = false;
   let isDraggingSeek = false;
   let dragTime = 0;
@@ -562,6 +574,47 @@ export function createPlayerControls(
     syncProgressVisual();
     syncVolumeVisual();
     syncRightControls();
+  };
+
+  const cancelSpeedHold = () => {
+    if (!speedHold) return;
+    const { returnRate } = speedHold;
+    speedHold = null;
+    if (speedHoldTimer) {
+      clearTimeout(speedHoldTimer);
+      speedHoldTimer = null;
+    }
+    if (returnRate !== null) video.playbackRate = returnRate;
+    if (!destroyed) {
+      syncRightControls();
+      showControls(true);
+    }
+  };
+
+  const startSpeedHold = (source: SpeedHoldSource): boolean => {
+    if (destroyed || speedHold || video.paused || video.ended) return false;
+    speedHold = { source, startedAt: performance.now(), returnRate: null };
+    speedHoldTimer = setTimeout(() => {
+      speedHoldTimer = null;
+      if (!speedHold || video.paused || video.ended) {
+        cancelSpeedHold();
+        return;
+      }
+      speedHold.returnRate = video.playbackRate;
+      video.playbackRate = Math.max(video.playbackRate, 2);
+      syncRightControls();
+      showControls(true);
+    }, SPEED_HOLD_DELAY_MS);
+    return true;
+  };
+
+  const finishSpeedHold = (source: SpeedHoldSource): "short" | "long" | "none" => {
+    if (speedHold?.source !== source) return "none";
+    const isLong =
+      speedHold.returnRate !== null ||
+      performance.now() - speedHold.startedAt >= SPEED_HOLD_DELAY_MS;
+    cancelSpeedHold();
+    return isLong ? "long" : "short";
   };
 
   const togglePlay = () => {
@@ -1144,6 +1197,7 @@ export function createPlayerControls(
     showControls(true);
   };
   const onVideoPauseOrEnd = () => {
+    cancelSpeedHold();
     isBuffering = false;
     syncState();
     showControls(true);
@@ -1174,6 +1228,16 @@ export function createPlayerControls(
   video.addEventListener("error", onReady, { signal });
   video.addEventListener("volumechange", syncVolumeVisual, { signal });
   video.addEventListener("ratechange", syncRightControls, { signal });
+  video.addEventListener("seeking", cancelSpeedHold, { signal });
+  video.addEventListener("error", cancelSpeedHold, { signal });
+  window.addEventListener("blur", cancelSpeedHold, { signal });
+  document.addEventListener(
+    "visibilitychange",
+    () => {
+      if (document.hidden) cancelSpeedHold();
+    },
+    { signal }
+  );
 
   onLangChange(syncLang, signal);
 
@@ -1189,9 +1253,13 @@ export function createPlayerControls(
     setSeekPreviewState,
     isMenuOpen: () => menuOpen,
     closeMenu,
+    startSpeedHold,
+    finishSpeedHold,
+    cancelSpeedHold,
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      cancelSpeedHold();
       clearControlsTimer();
       if (singleClickTimer) {
         clearTimeout(singleClickTimer);

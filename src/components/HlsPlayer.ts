@@ -443,6 +443,7 @@ export function createHlsPlayer(
   };
 
   const toggleNormalFullscreen = () => {
+    controls?.cancelSpeedHold();
     const fsEl = getFullscreenElement();
     if (fsEl) {
       exitingAllFullscreen = true;
@@ -516,6 +517,7 @@ export function createHlsPlayer(
 
   const togglePip = () => {
     if (destroyed) return;
+    controls?.cancelSpeedHold();
     const v = video as any;
     // Prefer WebKit Presentation Mode on iOS Safari / iOS PWA / macOS Safari
     // so PiP triggers synchronously inside the tap gesture.
@@ -781,6 +783,7 @@ export function createHlsPlayer(
 
   const startPlayback = async () => {
     if (destroyed || !normalizedSrc) return;
+    controls?.cancelSpeedHold();
     const gen = ++playbackGen;
     initialSeekApplied = false;
     destroyHlsInstance();
@@ -966,6 +969,7 @@ export function createHlsPlayer(
   video.addEventListener(
     "enterpictureinpicture",
     () => {
+      controls?.cancelSpeedHold();
       if (isUpscaleMode) {
         suspendUpscaleForPip();
         const fsEl = getFullscreenElement();
@@ -989,6 +993,7 @@ export function createHlsPlayer(
   video.addEventListener(
     "webkitpresentationmodechanged",
     () => {
+      controls?.cancelSpeedHold();
       if ((video as any).webkitPresentationMode === "picture-in-picture") {
         if (isUpscaleMode) {
           suspendUpscaleForPip();
@@ -1032,6 +1037,7 @@ export function createHlsPlayer(
   video.addEventListener(
     "webkitendfullscreen",
     () => {
+      controls?.cancelSpeedHold();
       controls?.syncState();
       controls?.showControls(true);
     },
@@ -1039,6 +1045,7 @@ export function createHlsPlayer(
   );
 
   const handleFullscreenChange = () => {
+    controls?.cancelSpeedHold();
     const fsEl = getFullscreenElement();
     if (exitingAllFullscreen) {
       if (!fsEl) {

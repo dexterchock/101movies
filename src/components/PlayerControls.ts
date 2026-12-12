@@ -41,6 +41,7 @@ type SpeedHoldSource = "keyboard" | "touch";
 
 const SPEED_OPTIONS = [2, 1.5, 1.25, 1, 0.75];
 const SPEED_HOLD_DELAY_MS = 500;
+const TOUCH_MOVE_THRESHOLD_PX = 14;
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
@@ -88,6 +89,7 @@ export function createPlayerControls(
   let touchStartX = 0;
   let touchStartY = 0;
   let touchTapCandidate = false;
+  let activeTouchPointerId: number | null = null;
   let previewAvailable = false;
   let lastHoverX = 0;
   let lastTrackWidth = 0;
@@ -594,16 +596,17 @@ export function createPlayerControls(
 
   const cancelSpeedHold = () => {
     if (!speedHold) return;
-    const { returnRate } = speedHold;
+    const { returnRate, source } = speedHold;
     speedHold = null;
     if (speedHoldTimer) {
       clearTimeout(speedHoldTimer);
       speedHoldTimer = null;
     }
+    if (source === "touch") touchTapCandidate = false;
     if (returnRate !== null) video.playbackRate = returnRate;
     if (!destroyed) {
       syncRightControls();
-      showControls(true);
+      if (returnRate !== null) showControls(true);
     }
   };
 
@@ -1010,7 +1013,30 @@ export function createPlayerControls(
     { signal }
   );
 
-  // Touch & mouse tracking on hitArea + container + window
+  // Track touch gestures across the document and player surface.
+  const cancelTouchGesture = () => {
+    activeTouchPointerId = null;
+    touchTapCandidate = false;
+    cancelSpeedHold();
+  };
+  const hasTouchMoved = (e: PointerEvent) =>
+    Math.hypot(e.clientX - touchStartX, e.clientY - touchStartY) >=
+    TOUCH_MOVE_THRESHOLD_PX;
+
+  document.addEventListener(
+    "pointerdown",
+    (e: PointerEvent) => {
+      if (
+        e.pointerType === "touch" &&
+        activeTouchPointerId !== null &&
+        e.pointerId !== activeTouchPointerId
+      ) {
+        cancelTouchGesture();
+      }
+    },
+    { capture: true, signal }
+  );
+
   container.addEventListener(
     "touchstart",
     () => {
@@ -1023,12 +1049,24 @@ export function createPlayerControls(
   hitArea.addEventListener(
     "pointerdown",
     (e: PointerEvent) => {
-      if (e.pointerType === "touch") {
+      if (e.pointerType === "touch" && e.isPrimary) {
         lastTouchAt = Date.now();
         pointerOverBar = false;
         touchStartX = e.clientX;
         touchStartY = e.clientY;
         touchTapCandidate = true;
+        activeTouchPointerId = e.pointerId;
+        try {
+          hitArea.setPointerCapture(e.pointerId);
+        } catch {}
+        if (
+          !video.paused &&
+          !video.ended &&
+          !menuOpen &&
+          Date.now() - menuDismissedAt >= 350
+        ) {
+          startSpeedHold("touch");
+        }
       }
     },
     { signal }
@@ -1037,13 +1075,17 @@ export function createPlayerControls(
   hitArea.addEventListener(
     "pointerup",
     (e: PointerEvent) => {
-      if (e.pointerType !== "touch" || !touchTapCandidate) return;
+      if (e.pointerType !== "touch" || e.pointerId !== activeTouchPointerId) return;
+      activeTouchPointerId = null;
+      if (!touchTapCandidate) return;
       touchTapCandidate = false;
       lastTouchAt = Date.now();
       pointerOverBar = false;
-      const dx = Math.abs(e.clientX - touchStartX);
-      const dy = Math.abs(e.clientY - touchStartY);
-      if (dx >= 14 || dy >= 14) return;
+      if (hasTouchMoved(e)) {
+        cancelSpeedHold();
+        return;
+      }
+      if (finishSpeedHold("touch") === "long") return;
       if (menuOpen || Date.now() - menuDismissedAt < 350) {
         if (menuOpen) closeMenu();
         showControls(true);
@@ -1060,12 +1102,22 @@ export function createPlayerControls(
   );
 
   hitArea.addEventListener(
-    "pointercancel",
-    () => {
-      touchTapCandidate = false;
+    "pointermove",
+    (e: PointerEvent) => {
+      if (e.pointerType !== "touch" || e.pointerId !== activeTouchPointerId) return;
+      if (hasTouchMoved(e)) cancelTouchGesture();
     },
     { signal }
   );
+
+  const cancelTouchPointer = (e: PointerEvent) => {
+    if (e.pointerType === "touch" && e.pointerId === activeTouchPointerId) {
+      cancelTouchGesture();
+    }
+  };
+
+  hitArea.addEventListener("pointercancel", cancelTouchPointer, { signal });
+  hitArea.addEventListener("lostpointercapture", cancelTouchPointer, { signal });
 
   hitArea.addEventListener(
     "click",
@@ -1089,6 +1141,7 @@ export function createPlayerControls(
     (e: MouseEvent) => {
       if (isRecentTouch()) return;
       e.preventDefault();
+      cancelSpeedHold();
       if (singleClickTimer) {
         clearTimeout(singleClickTimer);
         singleClickTimer = null;
@@ -1161,7 +1214,14 @@ export function createPlayerControls(
   );
 
   // Show control bar when navigating inside via Smart TV / keyboard focus
-  container.addEventListener("focusin", () => showControls(true), { signal });
+  document.addEventListener(
+    "focusin",
+    (e: FocusEvent) => {
+      if (speedHold && !speedWrap.contains(e.target as Node)) cancelSpeedHold();
+      if (container.contains(e.target as Node)) showControls(true);
+    },
+    { capture: true, signal }
+  );
 
   // Outside click & Escape/Back close speed popover
   document.addEventListener(
@@ -1232,7 +1292,14 @@ export function createPlayerControls(
 
   video.addEventListener("loadstart", onBuffering, { signal });
   video.addEventListener("waiting", onBuffering, { signal });
-  video.addEventListener("seeking", onBuffering, { signal });
+  video.addEventListener(
+    "seeking",
+    () => {
+      onBuffering();
+      cancelSpeedHold();
+    },
+    { signal }
+  );
   video.addEventListener("playing", onVideoPlay, { signal });
   video.addEventListener("play", onVideoPlay, { signal });
   video.addEventListener("canplay", onReady, { signal });
@@ -1244,12 +1311,18 @@ export function createPlayerControls(
   video.addEventListener("seeked", onReady, { signal });
   video.addEventListener("pause", onVideoPauseOrEnd, { signal });
   video.addEventListener("ended", onVideoPauseOrEnd, { signal });
-  video.addEventListener("error", onReady, { signal });
+  video.addEventListener(
+    "error",
+    () => {
+      onReady();
+      cancelSpeedHold();
+    },
+    { signal }
+  );
   video.addEventListener("volumechange", syncVolumeVisual, { signal });
   video.addEventListener("ratechange", syncRightControls, { signal });
-  video.addEventListener("seeking", cancelSpeedHold, { signal });
-  video.addEventListener("error", cancelSpeedHold, { signal });
-  window.addEventListener("blur", cancelSpeedHold, { signal });
+  window.addEventListener("blur", () => cancelSpeedHold(), { signal });
+  window.addEventListener("pagehide", () => cancelSpeedHold(), { signal });
   document.addEventListener(
     "visibilitychange",
     () => {

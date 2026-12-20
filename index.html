@@ -54,10 +54,15 @@
             return false;
           }
         }
+        var apiTk = "__API_TOKEN__";
+        function withApiToken(u) {
+          if (!apiTk || !u || u.indexOf("tk=") !== -1) return u;
+          return u + (u.indexOf("?") === -1 ? "?" : "&") + "tk=" + encodeURIComponent(apiTk);
+        }
         function kick(u) {
           if (hasFreshCache(u)) return;
           try {
-            ef[u] = window.fetch(u);
+            ef[u] = window.fetch(withApiToken(u));
           } catch (e) {}
         }
         function ss(k) {

@@ -1,6 +1,7 @@
 import {
   applyApiCorsHeaders,
   buildForbiddenResponse,
+  evaluateApiTokenGuard,
   evaluateSameOriginGuard,
   isAllowedOrigin,
   isBackupOrPreviewHost,
@@ -35,7 +36,7 @@ function normalizeCacheKeyUrl(
     normalized.searchParams.set("__ps", resolveSecretFingerprint);
   }
   const sortedParams = Array.from(url.searchParams.entries())
-    .filter(([k]) => k !== "_r")
+    .filter(([k]) => k !== "_r" && k !== "tk")
     .sort((a, b) =>
       a[0] === b[0]
         ? a[1] < b[1]
@@ -208,6 +209,16 @@ export const onRequest: PagesFunction = async (context) => {
       status: 204,
       headers: optHeaders,
     });
+  }
+
+  if (!isOg && !isVodProxy && !isLocalDevHost(url)) {
+    const tokenGuard = evaluateApiTokenGuard(
+      url,
+      context.env as Record<string, any>
+    );
+    if (tokenGuard.enforced && !tokenGuard.allowed) {
+      return buildForbiddenResponse(url, undefined, allowedCorsOrigin, true);
+    }
   }
 
   const isGet = context.request.method === "GET";

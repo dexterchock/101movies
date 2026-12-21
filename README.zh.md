@@ -8,12 +8,16 @@
 
 ## 播放器功能
 
-![101Movies 播放器控制栏](docs/ui-player-controls.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/ui-player-controls.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/ui-player-controls-light.svg" />
+  <img alt="101Movies 播放器控制栏" src="docs/ui-player-controls.svg" />
+</picture>
 
-* **进度条预览** *(桌面端)*：悬停或拖动进度条直接预览画面缩略帧
-* **5.1 / 7.1 环绕声** *(桌面端，6 声道及以上)*：原生 Web Audio 上混，支持全屏生效与多声道直通
-* **AI 画质增强** *(桌面端，WebGPU / WebGL2)*：实时 2× Anime4K 超分（自动切换动漫/真人模型）、去色带，HDR 显示器自动开启 SDR 转 HDR
-* **轻量弹幕** *(桌面端，中文界面)*：2D Canvas 渲染在画面上方区域，不挡字幕
+* **进度条预览**：桌面端悬停或拖动进度条直接预览画面缩略帧
+* **5.1 / 7.1 环绕声**：桌面端多声道环绕声上混，全屏直接生效
+* **AI 画质增强**：桌面端实时 2× 超分、去色带，HDR 显示器自动开启 HDR
+* **轻量弹幕**：桌面端中文界面在画面上方显示弹幕，不挡字幕
 
 ## 多季、多源与跨设备同步
 
@@ -40,24 +44,47 @@
   </tr>
 </table>
 
+## 一起看
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/ui-watch-party-room.svg" width="100%" alt="一起看底部按钮与房间弹窗" />
+      <p><strong>房间与同步</strong></p>
+      <ul>
+        <li>电脑端底部栏「热门」旁即可开启</li>
+        <li>通过 6 位房间号或邀请链接一起观看</li>
+        <li>实时同步播放、暂停、进度与选集切换</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/ui-watch-party-player.svg" width="100%" alt="一起看播放器实时互动表情" />
+      <p><strong>表情互动与房主交接</strong></p>
+      <ul>
+        <li>在播放器控制栏发送实时漂浮表情</li>
+        <li>房主离开时自动平滑移交房主</li>
+        <li>无需账号，无需屏幕共享</li>
+      </ul>
+    </td>
+  </tr>
+</table>
+
 ## Android TV 电视端
 
 <p>
   <img src="docs/ui-android-tv.png" width="100%" alt="101Movies Android TV 电视端界面" />
 </p>
 
-* **超轻量封装** *(仅 ~34 KB，零 Google Play 服务依赖)*：适配 Android TV、Google TV 与各类安卓电视盒子（Android 5.0+）
-* **大屏布局与遥控器适配**：专为电视大屏优化，支持方向键导航、返回焦点恢复、媒体按键与频道上下翻页
-* **网页更新免重装**：网页端更新自动生效；可在 [Releases](https://github.com/dexterchock/101movies/releases/latest) 直接下载 [101movies-tv.apk](https://github.com/dexterchock/101movies/releases/latest/download/101movies-tv.apk) 或使用 [android-tv/](android-tv/) 自行编译
+* **超轻量体积**：约 34 KB，适配 Android TV、Google TV 与各类电视盒子
+* **遥控器友好**：专为大屏优化，完整支持电视遥控器操作
+* **免重装更新**：网页更新自动生效，可在 [Releases](https://github.com/dexterchock/101movies/releases/latest) 下载 [101movies-tv.apk](https://github.com/dexterchock/101movies/releases/latest/download/101movies-tv.apk) 或从 [android-tv/](android-tv/) 自行编译
 
 ## 核心亮点
 
-* **插播广告过滤**：内置闭源 `.m3u8` 过滤与浏览器端 TS PTS 跳转去广告
-* **无广告、免账号、零追踪**：无任何广告弹窗，无需注册，不追踪用户行为
-* **极简 OLED 纯黑界面**：纯黑 `#000000` 设计，集成 TMDB 趋势、榜单、搜索与中英双语
-* **全平台兼容**：适配手机、平板、电脑、PWA、Android TV（[APK](https://github.com/dexterchock/101movies/releases/latest)）及 Samsung Tizen 4.0 / Chromium 56 智能电视
-
-![101Movies Social Preview](public/og-image.png)
+* **广告过滤**：自动跳过视频流插播广告
+* **纯净无打扰**：无广告弹窗、无需账号、零追踪
+* **极简界面**：集成 TMDB 趋势、榜单、搜索与中英双语切换
+* **全平台适配**：适配手机、平板、电脑、Android TV（[APK](https://github.com/dexterchock/101movies/releases/latest)）及老旧智能电视
 
 ## 本地运行
 

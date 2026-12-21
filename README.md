@@ -8,12 +8,16 @@ Minimalist movie, TV, and anime browser with an HLS player built in Vanilla Type
 
 ## Player Features
 
-![101Movies Player Controls](docs/ui-player-controls.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/ui-player-controls.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/ui-player-controls-light.svg" />
+  <img alt="101Movies Player Controls" src="docs/ui-player-controls.svg" />
+</picture>
 
-* **Seek Preview** *(Desktop)*: Hover or scrub thumbnails directly above the progress bar
-* **5.1 / 7.1 Surround** *(Desktop, 6+ channels)*: Native Web Audio upmixer with fullscreen support and automatic multichannel passthrough
-* **AI Enhance** *(Desktop, WebGPU / WebGL2)*: Real time 2× Anime4K upscaling with automatic anime and live action weights, debanding, and automatic SDR to HDR on HDR displays
-* **Danmaku** *(Desktop, Chinese UI)*: Lightweight 2D Canvas overlay in the upper area
+* **Seek Preview**: Hover or scrub the progress bar to preview frames on desktop
+* **5.1 / 7.1 Surround**: Multichannel surround sound upmixing in fullscreen on desktop
+* **AI Enhance**: Real time 2× upscaling, debanding, and auto HDR on desktop
+* **Danmaku**: Bullet comments in the upper video area for Chinese UI on desktop
 
 ## Seasons, Sources & Sync
 
@@ -40,24 +44,47 @@ Minimalist movie, TV, and anime browser with an HLS player built in Vanilla Type
   </tr>
 </table>
 
+## Watch Party
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/ui-watch-party-room.svg" width="100%" alt="Watch Party Room Popover and Bottom Bar Button" />
+      <p><strong>Rooms &amp; Sync</strong></p>
+      <ul>
+        <li>Open from the button beside Trending on desktop</li>
+        <li>Share a 6 digit code or invite link with friends</li>
+        <li>Syncs play, pause, seek, and episode switches</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/ui-watch-party-player.svg" width="100%" alt="Watch Party Live Player Reactions" />
+      <p><strong>Live Reactions &amp; Handoff</strong></p>
+      <ul>
+        <li>Send live reactions right from the player bar</li>
+        <li>Smooth host handoff if the host leaves</li>
+        <li>No accounts or screen sharing needed</li>
+      </ul>
+    </td>
+  </tr>
+</table>
+
 ## Android TV App
 
 <p>
   <img src="docs/ui-android-tv.png" width="100%" alt="101Movies Android TV App" />
 </p>
 
-* **Lightweight Wrapper** *(~34 KB, zero Google Play Services)*: Runs on Android TV, Google TV, and generic AOSP TV boxes (`minSdk 21`)
-* **TV Layout & Remote**: Built for big screen TVs with D-pad navigation, Back focus restore, media keys, and Channel Up/Down pagination
-* **No Rebuild Needed**: Web updates on `101movies.cc` appear automatically; download [101movies-tv.apk](https://github.com/dexterchock/101movies/releases/latest/download/101movies-tv.apk) from [Releases](https://github.com/dexterchock/101movies/releases/latest) or build from [android-tv/](android-tv/)
+* **Lightweight**: Tiny 34 KB app for Android TV, Google TV, and TV boxes
+* **Remote Ready**: Big screen layout with full TV remote navigation
+* **Auto Updated**: Web updates appear automatically, download [101movies-tv.apk](https://github.com/dexterchock/101movies/releases/latest/download/101movies-tv.apk) from [Releases](https://github.com/dexterchock/101movies/releases/latest) or build from [android-tv/](android-tv/)
 
 ## Highlights
 
-* **Spliced Ad Filtering**: Private `.m3u8` filter plus client side MPEG TS PTS ad skipping
-* **No Ads, No Accounts, No Tracking**: Zero popups, zero sign ups, zero analytics tracking
-* **Minimal OLED UI**: Pure `#000000` layout with TMDB trending, rankings, search, and EN / 简体中文 switcher
-* **Every Screen**: Runs on phones, tablets, desktops, PWAs, Android TV ([APK](https://github.com/dexterchock/101movies/releases/latest)), and Samsung Tizen 4.0 / Chromium 56 TVs
-
-![101Movies Social Preview](public/og-image.png)
+* **Ad Filtering**: Automatically skips spliced stream ads
+* **Clean & Private**: No popups, no accounts, no tracking
+* **Minimal UI**: TMDB trending, rankings, search, and EN / 简体中文 switcher
+* **Every Screen**: Phones, tablets, desktops, Android TV ([APK](https://github.com/dexterchock/101movies/releases/latest)), and old Smart TVs
 
 ## Run locally
 

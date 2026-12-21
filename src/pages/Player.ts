@@ -532,6 +532,14 @@ export function mount(
   let guestAutoplayBlockedMode: "none" | "unmute" | "sync-unmute" = "none";
   let hostBoundVideoEl: HTMLVideoElement | null = null;
   let detachHostVideoListeners: (() => void) | null = null;
+  let prevWpRole = watchParty.getSnapshot().role;
+  let lastHostPlayTime = 0;
+  let hostSeekInFlight = false;
+  let activeHostHoldSeq: number | null = null;
+  let suppressNextHostPauseBroadcast = false;
+  let lastAckedHoldSeq = -1;
+  let detachHostReadyWaiter: (() => void) | null = null;
+  let detachGuestReadyWaiter: (() => void) | null = null;
 
   const desktopDanmakuSupported = isDesktopDanmakuSupported();
   let danmakuPrefEnabled = desktopDanmakuSupported
@@ -1646,7 +1654,87 @@ export function mount(
       detachHostVideoListeners();
       detachHostVideoListeners = null;
     }
+    if (detachHostReadyWaiter) {
+      detachHostReadyWaiter();
+      detachHostReadyWaiter = null;
+    }
+    hostSeekInFlight = false;
     hostBoundVideoEl = null;
+  }
+
+  function clearGuestReadyWaiter() {
+    if (detachGuestReadyWaiter) {
+      detachGuestReadyWaiter();
+      detachGuestReadyWaiter = null;
+    }
+  }
+
+  function attachHostReadyWaiter(holdSeq: number) {
+    if (detachHostReadyWaiter) {
+      detachHostReadyWaiter();
+      detachHostReadyWaiter = null;
+    }
+    const videoEl = hlsController?.getVideoElement();
+    if (!videoEl) {
+      watchParty.markHostReadyForHold(holdSeq);
+      return;
+    }
+    const tryMark = () => {
+      if (signal.aborted || activeHostHoldSeq !== holdSeq) {
+        if (detachHostReadyWaiter) {
+          detachHostReadyWaiter();
+          detachHostReadyWaiter = null;
+        }
+        return;
+      }
+      if (videoEl.readyState >= 3) {
+        if (detachHostReadyWaiter) {
+          detachHostReadyWaiter();
+          detachHostReadyWaiter = null;
+        }
+        watchParty.markHostReadyForHold(holdSeq);
+      }
+    };
+    const cleanup = () => {
+      videoEl.removeEventListener("canplay", tryMark);
+      videoEl.removeEventListener("canplaythrough", tryMark);
+      videoEl.removeEventListener("seeked", tryMark);
+    };
+    detachHostReadyWaiter = cleanup;
+    videoEl.addEventListener("canplay", tryMark);
+    videoEl.addEventListener("canplaythrough", tryMark);
+    videoEl.addEventListener("seeked", tryMark);
+    tryMark();
+  }
+
+  function startHostReadyHold(reason: "media" | "seek", seekTimeOverride?: number) {
+    if (!watchParty.isHost() || watchParty.getSnapshot().peerCount <= 1 || !hlsController) {
+      return null;
+    }
+    const draft = buildHostStateDraft();
+    if (seekTimeOverride !== undefined) {
+      draft.currentTime = seekTimeOverride;
+    }
+    draft.playing = false;
+    const holdSeq = watchParty.beginHostReadyHold(draft, reason, () => {
+      if (signal.aborted || activeHostHoldSeq !== holdSeq) return;
+      activeHostHoldSeq = null;
+      if (detachHostReadyWaiter) {
+        detachHostReadyWaiter();
+        detachHostReadyWaiter = null;
+      }
+      hlsController?.setSyncHoldBanner(false);
+      if (!watchParty.isHost() || !hlsController) return;
+      const v = hlsController.getVideoElement();
+      v.play().catch(() => {});
+      watchParty.publishHostState({ ...buildHostStateDraft(), playing: true }, "play");
+    });
+    if (holdSeq !== null) {
+      activeHostHoldSeq = holdSeq;
+      hlsController.setSyncHoldBanner(true);
+      attachHostReadyWaiter(holdSeq);
+    }
+    return holdSeq;
   }
 
   function syncHostVideoListeners() {
@@ -1659,24 +1747,78 @@ export function mount(
     clearHostVideoListeners();
     hostBoundVideoEl = videoEl;
 
-    const onPlay = () => {
-      if (watchParty.isHost()) watchParty.publishHostState(buildHostStateDraft(), "play");
+    const onPlay = (e: Event) => {
+      if (!watchParty.isHost()) return;
+      if (activeHostHoldSeq !== null) {
+        if (e.type !== "play" || videoEl.paused) return;
+        // Host clicked Play manually during Ready-Hold -> release immediately
+        activeHostHoldSeq = null;
+        if (detachHostReadyWaiter) {
+          detachHostReadyWaiter();
+          detachHostReadyWaiter = null;
+        }
+        watchParty.cancelHostReadyHold();
+        hlsController?.setSyncHoldBanner(false);
+      }
+      watchParty.publishHostState(buildHostStateDraft(), "play");
     };
     const onPause = () => {
-      if (watchParty.isHost()) watchParty.publishHostState(buildHostStateDraft(), "pause");
+      if (!watchParty.isHost()) return;
+      if (suppressNextHostPauseBroadcast) {
+        suppressNextHostPauseBroadcast = false;
+        return;
+      }
+      if (activeHostHoldSeq !== null) {
+        activeHostHoldSeq = null;
+        if (detachHostReadyWaiter) {
+          detachHostReadyWaiter();
+          detachHostReadyWaiter = null;
+        }
+        watchParty.cancelHostReadyHold();
+        hlsController?.setSyncHoldBanner(false);
+      }
+      watchParty.publishHostState(buildHostStateDraft(), "pause");
+    };
+    const onSeeking = () => {
+      if (!watchParty.isHost()) return;
+      hostSeekInFlight = true;
     };
     const onSeeked = () => {
-      if (watchParty.isHost()) watchParty.publishHostSeekDebounced(buildHostStateDraft);
+      if (!watchParty.isHost()) return;
+      const curTime = videoEl.currentTime || 0;
+      const isMajorJump =
+        activeHostHoldSeq === null &&
+        !videoEl.paused &&
+        lastHostPlayTime > 0 &&
+        Math.abs(curTime - lastHostPlayTime) > 5 &&
+        watchParty.getSnapshot().peerCount > 1;
+      lastHostPlayTime = curTime;
+      hostSeekInFlight = Boolean(videoEl.seeking);
+      if (isMajorJump) {
+        suppressNextHostPauseBroadcast = true;
+        try {
+          videoEl.pause();
+        } catch {
+          suppressNextHostPauseBroadcast = false;
+        }
+        startHostReadyHold("seek", curTime);
+        return;
+      }
+      if (activeHostHoldSeq !== null) return;
+      watchParty.publishHostSeekDebounced(buildHostStateDraft);
     };
     const onRate = () => {
       if (watchParty.isHost()) watchParty.publishHostState(buildHostStateDraft(), "rate");
     };
     const onBuffer = () => {
-      if (watchParty.isHost()) watchParty.publishHostState(buildHostStateDraft(), "buffer");
+      if (watchParty.isHost() && activeHostHoldSeq === null) {
+        watchParty.publishHostState(buildHostStateDraft(), "buffer");
+      }
     };
     videoEl.addEventListener("play", onPlay);
     videoEl.addEventListener("playing", onPlay);
     videoEl.addEventListener("pause", onPause);
+    videoEl.addEventListener("seeking", onSeeking);
     videoEl.addEventListener("seeked", onSeeked);
     videoEl.addEventListener("ratechange", onRate);
     videoEl.addEventListener("waiting", onBuffer);
@@ -1684,6 +1826,7 @@ export function mount(
       videoEl.removeEventListener("play", onPlay);
       videoEl.removeEventListener("playing", onPlay);
       videoEl.removeEventListener("pause", onPause);
+      videoEl.removeEventListener("seeking", onSeeking);
       videoEl.removeEventListener("seeked", onSeeked);
       videoEl.removeEventListener("ratechange", onRate);
       videoEl.removeEventListener("waiting", onBuffer);
@@ -1721,6 +1864,9 @@ export function mount(
     const hMedia = hs.media;
     if (!hMedia.sourceId) {
       if (isPlaying || playbackError) {
+        clearGuestReadyWaiter();
+        hlsController?.setSyncHoldBanner(false);
+        hlsController?.exitFullscreenIfActive();
         playbackError = false;
         isPlaying = false;
         activeServerIndex = null;
@@ -1853,7 +1999,7 @@ export function mount(
       const targetTime = watchParty.computeTargetTime(hs);
       const pages = buildServerPages(sources, serverBarWidth, detectedQualities);
       serverPage = findPageForSourceIndex(pages, targetServerIdx);
-      pendingInitialPaused = !hs.playing;
+      pendingInitialPaused = !hs.playing || Boolean(hs.hold);
       markGuestProgrammaticSeek();
       startPlaybackWithProgress(
         targetServerIdx,
@@ -1864,10 +2010,20 @@ export function mount(
         undefined,
         true
       );
+      if (hs.hold && hs.holdSeq && hlsController) {
+        hlsController.setSyncHoldBanner(true);
+        attachGuestReadyWaiter(hs.holdSeq, hs.currentTime);
+      }
       return;
     }
 
     if (hlsController) {
+      hlsController.setSyncHoldBanner(Boolean(hs.hold));
+      if (hs.hold && hs.holdSeq && lastAckedHoldSeq !== hs.holdSeq) {
+        attachGuestReadyWaiter(hs.holdSeq, hs.currentTime);
+      } else if (!hs.hold) {
+        clearGuestReadyWaiter();
+      }
       const ctrl = hlsController;
       watchParty.reconcileGuestVideo(ctrl.getVideoElement(), hs, {
         markProgrammaticSeek: markGuestProgrammaticSeek,
@@ -1904,18 +2060,63 @@ export function mount(
     }
   }
 
+  function attachGuestReadyWaiter(holdSeq: number, targetTime: number) {
+    if (lastAckedHoldSeq === holdSeq) return;
+    clearGuestReadyWaiter();
+    const videoEl = hlsController?.getVideoElement();
+    if (!videoEl) return;
+    const tryAck = () => {
+      if (signal.aborted || !watchParty.isGuest()) {
+        clearGuestReadyWaiter();
+        return;
+      }
+      const curHs = watchParty.getHostState();
+      if (!curHs?.hold || curHs.holdSeq !== holdSeq) {
+        clearGuestReadyWaiter();
+        return;
+      }
+      if (videoEl.readyState >= 3 && Math.abs((videoEl.currentTime || 0) - targetTime) <= 2.5) {
+        lastAckedHoldSeq = holdSeq;
+        clearGuestReadyWaiter();
+        watchParty.sendGuestReady(holdSeq);
+      }
+    };
+    const cleanup = () => {
+      videoEl.removeEventListener("canplay", tryAck);
+      videoEl.removeEventListener("canplaythrough", tryAck);
+      videoEl.removeEventListener("seeked", tryAck);
+    };
+    detachGuestReadyWaiter = cleanup;
+    videoEl.addEventListener("canplay", tryAck);
+    videoEl.addEventListener("canplaythrough", tryAck);
+    videoEl.addEventListener("seeked", tryAck);
+    tryAck();
+  }
+
   function handleBack() {
     if (watchParty.isGuest()) {
       openGuestLeaveConfirmModal(() => {
         watchParty.leaveRoom();
+        clearGuestReadyWaiter();
         guestAutoplayBlockedMode = "none";
-        hlsController?.setGuestAutoplayBanner("none");
-        hlsController?.setAutoplayMutedGuard(false);
+        lastAckedHoldSeq = -1;
+        if (hlsController) {
+          const v = hlsController.getVideoElement();
+          v.playbackRate = watchParty.getLastNominalHostRate();
+          hlsController.setSyncHoldBanner(false);
+          hlsController.setGuestAutoplayBanner("none");
+          hlsController.setAutoplayMutedGuard(false);
+        }
         failedHostSourceId = null;
         renderBottomBar();
         hlsController?.syncControls();
       });
       return;
+    }
+    if (activeHostHoldSeq !== null) {
+      activeHostHoldSeq = null;
+      watchParty.cancelHostReadyHold();
+      hlsController?.setSyncHoldBanner(false);
     }
     retrySeq++;
     retryingStream = false;
@@ -2050,27 +2251,39 @@ export function mount(
       );
     }
 
+    const useHostReadyHold =
+      !skipPersistAndBroadcast &&
+      watchParty.isHost() &&
+      watchParty.getSnapshot().peerCount > 1;
+    if (useHostReadyHold) {
+      pendingInitialPaused = true;
+    }
+    lastHostPlayTime = seekTime;
     syncStage();
     renderBottomBar();
     if (!skipPersistAndBroadcast && watchParty.isHost()) {
-      watchParty.publishHostState(
-        {
-          media: {
-            type,
-            id,
-            sourceId: targetServer.sourceId,
-            seasonNumber: seasonGroup?.seasonNumber,
-            episodeIndex: clampedEpIdx,
-            episodeLabel: epLabel,
-            ...(manualPickMeta ? { manualPick: manualPickMeta } : {}),
+      if (useHostReadyHold) {
+        startHostReadyHold("media", seekTime);
+      } else {
+        watchParty.publishHostState(
+          {
+            media: {
+              type,
+              id,
+              sourceId: targetServer.sourceId,
+              seasonNumber: seasonGroup?.seasonNumber,
+              episodeIndex: clampedEpIdx,
+              episodeLabel: epLabel,
+              ...(manualPickMeta ? { manualPick: manualPickMeta } : {}),
+            },
+            playing: true,
+            buffering: false,
+            currentTime: seekTime,
+            playbackRate: hlsController?.getVideoElement().playbackRate || 1,
           },
-          playing: true,
-          buffering: false,
-          currentTime: seekTime,
-          playbackRate: hlsController?.getVideoElement().playbackRate || 1,
-        },
-        "media"
-      );
+          "media"
+        );
+      }
     }
   }
 
@@ -2553,6 +2766,14 @@ export function mount(
 
   function handleTimeUpdate(currentTime: number, duration: number) {
     currentVideoTime = currentTime;
+    if (
+      watchParty.isHost() &&
+      hlsController &&
+      !hostSeekInFlight &&
+      !hlsController.getVideoElement().seeking
+    ) {
+      lastHostPlayTime = currentTime;
+    }
     const now = Date.now();
     if (now - lastSaveTime < 8000) return;
     savePlaybackProgress(currentTime, duration, false);
@@ -2881,19 +3102,23 @@ export function mount(
         stageEl.replaceChildren(videoWrap);
       }
 
-      const initPausedForGuest = watchParty.isGuest() && pendingInitialPaused;
+      const initPaused = pendingInitialPaused;
       pendingInitialPaused = false;
       hlsController = createHlsPlayer(videoWrap, {
         src: derived.activeStreamUrl,
         proxyAuth: derived.activeEpisodeObj?.proxyAuth,
         initialTime: initialSeekTime,
-        initialPaused: initPausedForGuest,
+        initialPaused: initPaused,
         isAnimation: isAnimationTitle(details),
         danmakuEnabled: isDanmakuEffectivelyOn(),
         isDanmakuAllowed: isDanmakuAllowedNow,
         onToggleDanmaku: toggleDanmaku,
         allowProxyFallback: sources.length <= 1,
         isGuestLocked: () => watchParty.isGuest(),
+        isWatchPartyActive: () => watchParty.isActive(),
+        onSendReaction: (reactId) => {
+          watchParty.sendReaction(reactId);
+        },
         getDisplayPlaybackRate: () => {
           if (watchParty.isGuest()) {
             const hs = watchParty.getHostState();
@@ -4421,21 +4646,33 @@ export function mount(
   if (watchParty.isHost()) {
     watchParty.publishHostState(buildHostStateDraft(), "media");
   }
-  watchParty.subscribe((_snap, event) => {
+  watchParty.subscribe((snap, event) => {
     if (signal.aborted) return;
     if (event === "role-change") {
+      const wasGuest = prevWpRole === "guest";
+      prevWpRole = snap.role;
       syncHostVideoListeners();
+      if (wasGuest && snap.role !== "guest" && hlsController) {
+        hlsController.getVideoElement().playbackRate = watchParty.getLastNominalHostRate();
+        clearGuestReadyWaiter();
+        lastAckedHoldSeq = -1;
+        hlsController.setSyncHoldBanner(false);
+      }
       if (watchParty.isHost()) {
         guestAutoplayBlockedMode = "none";
         failedHostSourceId = null;
         hlsController?.setAutoplayMutedGuard(false);
         hlsController?.setGuestAutoplayBanner("none");
-        watchParty.publishHostState(buildHostStateDraft(), "snapshot");
+        if (!wasGuest) {
+          watchParty.publishHostState(buildHostStateDraft(), "snapshot");
+        }
       } else if (watchParty.isGuest()) {
         reconcileGuestState();
       } else {
         guestAutoplayBlockedMode = "none";
         failedHostSourceId = null;
+        activeHostHoldSeq = null;
+        hlsController?.setSyncHoldBanner(false);
         hlsController?.setAutoplayMutedGuard(false);
         hlsController?.setGuestAutoplayBanner("none");
       }
@@ -4446,7 +4683,13 @@ export function mount(
         reconcileGuestState();
         hlsController?.syncControls();
       }
+    } else if (event === "hold-change") {
+      hlsController?.setSyncHoldBanner(watchParty.isSyncHoldActive());
     }
+  }, signal);
+  watchParty.onReaction((reactId) => {
+    if (signal.aborted) return;
+    hlsController?.spawnReaction(reactId);
   }, signal);
   if (watchParty.isGuest()) {
     reconcileGuestState();
@@ -4455,6 +4698,11 @@ export function mount(
   return {
     destroy() {
       clearHostVideoListeners();
+      clearGuestReadyWaiter();
+      if (activeHostHoldSeq !== null) {
+        activeHostHoldSeq = null;
+        watchParty.cancelHostReadyHold();
+      }
       watchParty.setHostStateProvider(null);
       clearNowPlayingPosterRetry();
       clearNowPlayingClickRaf();

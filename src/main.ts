@@ -9,6 +9,7 @@ import {
   mountWatchPartyTrigger,
   openWatchPartyInviteModal,
   showUnsupportedWatchPartyNotice,
+  showWatchPartyHandoffToast,
   type WatchPartyTriggerHandle,
 } from "./components/WatchPartyUi";
 import { getLang, setLang, t, type I18nKey, type UiLang } from "./i18n";
@@ -120,6 +121,7 @@ function getSpatialCandidates(): HTMLElement[] {
     document.querySelector(".wp-popover:not([hidden])") ||
     document.querySelector(".episodes-popover") ||
     document.querySelector(".now-playing-popover:not([hidden])") ||
+    document.querySelector(".pctrl-react-menu:not([hidden])") ||
     document.querySelector(".pctrl-menu:not([hidden])") ||
     document;
 
@@ -359,6 +361,11 @@ function bootstrap() {
   // Capture & strip ?party= BEFORE initRouter() writes last_browse_path
   const initParty = captureInitialUrlParams();
   watchParty.setNavigator(navigate);
+  watchParty.subscribe((snap, event) => {
+    if ((event === "role-change" || event === "host-handoff") && snap.handoffNotice) {
+      showWatchPartyHandoffToast(snap.handoffNotice);
+    }
+  });
 
   syncIosStandaloneViewport();
 

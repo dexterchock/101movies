@@ -412,6 +412,8 @@ export interface HlsPlayerOptions {
   isProgrammaticSeek?: () => boolean;
   onAutoplayBlocked?: (needsManualPlay: boolean) => void;
   onUserVolumeInteraction?: () => void;
+  isWatchPartyActive?: () => boolean;
+  onSendReaction?: (id: number) => void;
 }
 
 export interface HlsPlayerController {
@@ -424,6 +426,9 @@ export interface HlsPlayerController {
     mode: "none" | "unmute" | "sync-unmute",
     onClick?: () => void
   ) => void;
+  setSyncHoldBanner: (active: boolean) => void;
+  spawnReaction: (id: number) => void;
+  exitFullscreenIfActive: () => void;
   toggleUpscale: () => void;
   setUpscaleAnimation: (isAnimation: boolean) => void;
   setDanmakuEnabled: (enabled: boolean) => void;
@@ -484,6 +489,9 @@ export function createHlsPlayer(
   let autoplayMutedGuard = false;
   let guestAutoplayBannerEl: HTMLButtonElement | null = null;
   let guestAutoplayBannerMode: "none" | "unmute" | "sync-unmute" = "none";
+  let syncHoldBannerEl: HTMLDivElement | null = null;
+  let reactLayerEl: HTMLDivElement | null = null;
+  let reactNextLane = 0;
   let playbackEstablished = false;
   let watchedProgressSec = 0;
   let lastTrackedTime = -1;
@@ -842,6 +850,8 @@ export function createHlsPlayer(
     },
     isGuestLocked: options.isGuestLocked,
     getDisplayPlaybackRate: options.getDisplayPlaybackRate,
+    isWatchPartyActive: options.isWatchPartyActive,
+    onSendReaction: options.onSendReaction,
   });
 
   const applyInitialSeekAndPlay = () => {
@@ -900,13 +910,19 @@ export function createHlsPlayer(
   video.addEventListener("loadedmetadata", handleVideoDims, { signal });
   video.addEventListener("resize", handleVideoDims, { signal });
   onLangChange(() => {
-    if (destroyed || !guestAutoplayBannerEl || guestAutoplayBannerMode === "none") return;
-    const inner = guestAutoplayBannerEl.firstElementChild as HTMLElement | null;
-    if (inner) {
-      inner.textContent =
-        guestAutoplayBannerMode === "sync-unmute"
-          ? t("wp.clickToSyncUnmute")
-          : t("wp.clickToUnmute");
+    if (destroyed) return;
+    if (guestAutoplayBannerEl && guestAutoplayBannerMode !== "none") {
+      const inner = guestAutoplayBannerEl.firstElementChild as HTMLElement | null;
+      if (inner) {
+        inner.textContent =
+          guestAutoplayBannerMode === "sync-unmute"
+            ? t("wp.clickToSyncUnmute")
+            : t("wp.clickToUnmute");
+      }
+    }
+    if (syncHoldBannerEl) {
+      const txt = syncHoldBannerEl.querySelector(".wp-sync-text");
+      if (txt) txt.textContent = t("wp.syncing");
     }
   }, signal);
   video.addEventListener(
@@ -1546,6 +1562,15 @@ export function createHlsPlayer(
           controls?.syncState();
           controls?.showControls(true);
         }
+      } else if (
+        options.isWatchPartyActive?.() &&
+        options.onSendReaction &&
+        e.key >= "1" &&
+        e.key <= "6" &&
+        !document.querySelector(".modal-backdrop, .wp-popover:not([hidden])")
+      ) {
+        e.preventDefault();
+        options.onSendReaction(Number(e.key));
       }
     },
     { signal }
@@ -1611,6 +1636,70 @@ export function createHlsPlayer(
       };
       btn.dataset.wpBannerMode = mode;
     },
+    setSyncHoldBanner(active: boolean) {
+      if (destroyed) return;
+      if (!active) {
+        if (syncHoldBannerEl) {
+          syncHoldBannerEl.remove();
+          syncHoldBannerEl = null;
+        }
+        return;
+      }
+      if (!syncHoldBannerEl) {
+        syncHoldBannerEl = document.createElement("div");
+        syncHoldBannerEl.className = "wp-sync-pill";
+        syncHoldBannerEl.setAttribute("role", "status");
+        const dot = document.createElement("span");
+        dot.className = "wp-sync-dot";
+        dot.setAttribute("aria-hidden", "true");
+        const txt = document.createElement("span");
+        txt.className = "wp-sync-text";
+        txt.textContent = t("wp.syncing");
+        syncHoldBannerEl.append(dot, txt);
+        container.appendChild(syncHoldBannerEl);
+      }
+    },
+    spawnReaction(id: number) {
+      if (destroyed) return;
+      const EMOJIS = ["😂", "🔥", "😮", "😢", "😡", "💩"];
+      const emoji = EMOJIS[id - 1];
+      if (!emoji) return;
+      if (!reactLayerEl) {
+        reactLayerEl = document.createElement("div");
+        reactLayerEl.className = "wp-react-layer";
+        reactLayerEl.setAttribute("aria-hidden", "true");
+        container.appendChild(reactLayerEl);
+      }
+      // Cap simultaneous floating reactions to prevent DOM buildup under rapid bursts
+      while (reactLayerEl.childElementCount >= 40) {
+        reactLayerEl.firstElementChild?.remove();
+      }
+      const el = document.createElement("span");
+      el.className = "wp-react-float";
+      el.textContent = emoji;
+      const lane = reactNextLane % 6;
+      reactNextLane++;
+      el.style.top = `${6 + lane * 6.5}%`;
+      const removeEl = () => {
+        el.remove();
+      };
+      el.addEventListener("animationend", removeEl, { once: true });
+      const fallbackTimer = setTimeout(removeEl, 5800);
+      signal.addEventListener(
+        "abort",
+        () => {
+          clearTimeout(fallbackTimer);
+          el.remove();
+        },
+        { once: true }
+      );
+      reactLayerEl.appendChild(el);
+    },
+    exitFullscreenIfActive() {
+      if (getFullscreenElement()) {
+        exitCurrentFullscreen();
+      }
+    },
     toggleUpscale,
     setUpscaleAnimation(isAnimation: boolean) {
       if (destroyed) return;
@@ -1643,6 +1732,14 @@ export function createHlsPlayer(
       if (guestAutoplayBannerEl) {
         guestAutoplayBannerEl.remove();
         guestAutoplayBannerEl = null;
+      }
+      if (syncHoldBannerEl) {
+        syncHoldBannerEl.remove();
+        syncHoldBannerEl = null;
+      }
+      if (reactLayerEl) {
+        reactLayerEl.remove();
+        reactLayerEl = null;
       }
       danmaku?.destroy();
       danmaku = null;

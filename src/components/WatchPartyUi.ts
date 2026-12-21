@@ -738,54 +738,144 @@ export function openGuestLeaveConfirmModal(onConfirmLeave: () => void): { destro
   return handle;
 }
 
+let activeUnsupportedModal: { destroy: () => void } | null = null;
+
 export function showUnsupportedWatchPartyNotice(): void {
   if (typeof document === "undefined") return;
-  const existing = document.querySelector(".wp-unsupported-toast");
-  if (existing) existing.remove();
+  activeUnsupportedModal?.destroy();
 
   const ac = new AbortController();
   const { signal } = ac;
 
-  const toast = document.createElement("div");
-  toast.className = "wp-unsupported-toast";
-  toast.setAttribute("role", "status");
+  watchParty.setInviteModalOpen(true);
 
-  const iconEl = document.createElement("span");
-  iconEl.className = "wp-unsupported-icon";
-  iconEl.setAttribute("aria-hidden", "true");
-  iconEl.innerHTML = icons.users("", 15);
+  const backdrop = document.createElement("div");
+  backdrop.className = "modal-backdrop";
 
-  const textEl = document.createElement("span");
-  textEl.className = "wp-unsupported-text";
+  const panel = document.createElement("div");
+  panel.className = "modal-panel wp-modal-panel";
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-modal", "true");
 
-  const closeBtn = document.createElement("button");
-  closeBtn.type = "button";
-  closeBtn.className = "wp-unsupported-close";
-  closeBtn.setAttribute("aria-label", t("wp.closeAria"));
-  closeBtn.innerHTML = icons.x("", 14, 2);
+  const iconBadge = document.createElement("div");
+  iconBadge.className = "wp-modal-icon";
+  iconBadge.setAttribute("aria-hidden", "true");
+  iconBadge.innerHTML = icons.users("", 20);
 
-  toast.append(iconEl, textEl, closeBtn);
-  document.body.appendChild(toast);
+  const titleEl = document.createElement("h3");
+  titleEl.className = "wp-modal-title";
+
+  const descEl = document.createElement("p");
+  descEl.className = "wp-modal-desc";
+
+  const btnRow = document.createElement("div");
+  btnRow.className = "wp-btn-row wp-modal-actions";
+
+  const gotItBtn = document.createElement("button");
+  gotItBtn.type = "button";
+  gotItBtn.className = "wp-primary-btn";
+  const gotItInner = document.createElement("span");
+  gotItInner.className = "wp-action-btn-inner";
+  gotItBtn.appendChild(gotItInner);
+
+  btnRow.appendChild(gotItBtn);
+  panel.append(iconBadge, titleEl, descEl, btnRow);
+  backdrop.appendChild(panel);
+  document.body.appendChild(backdrop);
 
   const syncLabels = () => {
-    textEl.textContent = t("wp.unsupportedNotice");
-    closeBtn.setAttribute("aria-label", t("wp.closeAria"));
+    const title = t("wp.title");
+    panel.setAttribute("aria-label", title);
+    titleEl.textContent = title;
+    descEl.textContent = t("wp.unsupportedNotice");
+    gotItInner.textContent = t("wp.gotIt");
   };
   syncLabels();
   onLangChange(syncLabels, signal);
 
-  const timer = setTimeout(() => {
+  let closed = false;
+  const destroy = () => {
+    if (closed) return;
+    closed = true;
+    ac.abort();
+    watchParty.setInviteModalOpen(false);
+    backdrop.remove();
+    if (activeUnsupportedModal === handle) {
+      activeUnsupportedModal = null;
+    }
+  };
+
+  const handle = { destroy };
+  activeUnsupportedModal = handle;
+
+  backdrop.addEventListener("click", destroy, { signal });
+  panel.addEventListener("click", (e) => e.stopPropagation(), { signal });
+  gotItBtn.addEventListener("click", destroy, { signal });
+  window.addEventListener(
+    "keydown",
+    (e: KeyboardEvent) => {
+      if (
+        e.key === "Escape" ||
+        e.code === "Escape" ||
+        e.keyCode === 10009 ||
+        e.key === "XF86Back"
+      ) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        destroy();
+      }
+    },
+    { capture: true, signal }
+  );
+
+  try {
+    gotItBtn.focus({ preventScroll: true });
+  } catch {
+    gotItBtn.focus();
+  }
+}
+
+let handoffToastTimer: ReturnType<typeof setTimeout> | null = null;
+let handoffToastAc: AbortController | null = null;
+
+export function showWatchPartyHandoffToast(kind: "promoted" | "switched"): void {
+  if (typeof document === "undefined") return;
+  if (handoffToastTimer !== null) {
+    clearTimeout(handoffToastTimer);
+    handoffToastTimer = null;
+  }
+  handoffToastAc?.abort();
+  handoffToastAc = null;
+  const prev = document.querySelector(".wp-handoff-toast");
+  if (prev) prev.remove();
+
+  const ac = new AbortController();
+  handoffToastAc = ac;
+  const { signal } = ac;
+
+  const toast = document.createElement("div");
+  toast.className = "wp-handoff-toast";
+  toast.setAttribute("role", "status");
+
+  const iconEl = document.createElement("span");
+  iconEl.className = "wp-handoff-toast-icon";
+  iconEl.setAttribute("aria-hidden", "true");
+  iconEl.innerHTML = icons.users("", 14);
+
+  const textEl = document.createElement("span");
+  const syncText = () => {
+    textEl.textContent = kind === "promoted" ? t("wp.youAreHost") : t("wp.hostSwitched");
+  };
+  syncText();
+  onLangChange(syncText, signal);
+
+  toast.append(iconEl, textEl);
+  document.body.appendChild(toast);
+
+  handoffToastTimer = setTimeout(() => {
+    handoffToastTimer = null;
+    if (handoffToastAc === ac) handoffToastAc = null;
     ac.abort();
     toast.remove();
-  }, 6000);
-
-  closeBtn.addEventListener(
-    "click",
-    () => {
-      clearTimeout(timer);
-      ac.abort();
-      toast.remove();
-    },
-    { signal }
-  );
+  }, 3600);
 }

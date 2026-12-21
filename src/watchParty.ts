@@ -18,6 +18,12 @@ const DRIFT_PAUSE_SEEK_SEC = 0.45;
 const DRIFT_NUDGE_ENTER_SEC = 0.35;
 const DRIFT_NUDGE_EXIT_SEC = 0.15;
 const DRIFT_NUDGE_FACTOR = 0.04;
+const READY_HOLD_CAP_MS = 2_800;
+const HOST_HANDOFF_GRACE_MS = 5_000;
+const HANDOFF_NOTICE_MS = 3_800;
+const REACT_WINDOW_MS = 1_000;
+const MAX_REACTIONS_PER_SEC = 4;
+const HOST_LEAVE_FLUSH_MS = 90;
 
 const RELAY_URLS = [
   "wss://broker.emqx.io:8084/mqtt",
@@ -76,12 +82,16 @@ export interface WatchPartyHostState {
   sentAt: number;
   seq: number;
   reason: WatchPartyStateReason;
+  hold?: boolean;
+  holdSeq?: number;
 }
 
 export type WatchPartyHostStateDraft = Omit<
   WatchPartyHostState,
-  "sentAt" | "seq" | "reason"
+  "sentAt" | "seq" | "reason" | "hold" | "holdSeq"
 >;
+
+export type WatchPartyHandoffNotice = "promoted" | "switched" | null;
 
 export interface WatchPartySnapshot {
   role: WatchPartyRole;
@@ -95,6 +105,8 @@ export interface WatchPartySnapshot {
   hostState: WatchPartyHostState | null;
   clockOffsetMs: number;
   rttMs: number | null;
+  handoffNotice: WatchPartyHandoffNotice;
+  syncHoldActive: boolean;
 }
 
 interface StoredSession {
@@ -123,6 +135,24 @@ interface RoomFullPayload {
   reason: "room-full";
 }
 
+interface ReactionPayload {
+  id: number;
+}
+
+interface ReadyAckPayload {
+  holdSeq: number;
+}
+
+interface HostLeavePayload {
+  reason: "leave";
+}
+
+interface PeerMeta {
+  peerId: string;
+  role: "host" | "guest";
+  joinedAt: number;
+}
+
 interface TrysteroPeerContext {
   peerId: string;
   userId: string;
@@ -146,6 +176,7 @@ interface TrysteroRoom {
   makeAction: <T>(namespace: string) => TrysteroMessageAction<T>;
   ping: (id: string) => Promise<number>;
   leave: () => Promise<void>;
+  getSelf: () => Promise<{ peerId: string; userId: string }>;
   getPeers: () => Record<string, TrysteroPeerInfo>;
   onPeerJoin: (handler: (context: TrysteroPeerContext) => unknown) => () => void;
   onPeerLeave: (handler: (context: { peerId: string; userId: string }) => unknown) => () => void;
@@ -416,6 +447,25 @@ function validateHostStatePayload(raw: unknown): WatchPartyHostState | null {
     return null;
   }
 
+  let hold: boolean | undefined;
+  if (raw.hold !== undefined) {
+    if (typeof raw.hold !== "boolean") return null;
+    hold = raw.hold;
+  }
+
+  let holdSeq: number | undefined;
+  if (raw.holdSeq !== undefined) {
+    if (
+      typeof raw.holdSeq !== "number" ||
+      !Number.isInteger(raw.holdSeq) ||
+      raw.holdSeq < 0 ||
+      raw.holdSeq > 1_000_000_000
+    ) {
+      return null;
+    }
+    holdSeq = raw.holdSeq;
+  }
+
   return {
     media,
     playing: raw.playing,
@@ -425,7 +475,30 @@ function validateHostStatePayload(raw: unknown): WatchPartyHostState | null {
     sentAt: raw.sentAt,
     seq: raw.seq,
     reason: raw.reason as WatchPartyStateReason,
+    ...(hold !== undefined ? { hold } : {}),
+    ...(holdSeq !== undefined ? { holdSeq } : {}),
   };
+}
+
+function validateReactionPayload(raw: unknown): ReactionPayload | null {
+  if (!isPlainRecord(raw)) return null;
+  if (typeof raw.id !== "number" || !Number.isInteger(raw.id) || raw.id < 1 || raw.id > 6) {
+    return null;
+  }
+  return { id: raw.id };
+}
+
+function validateReadyAckPayload(raw: unknown): ReadyAckPayload | null {
+  if (!isPlainRecord(raw)) return null;
+  if (
+    typeof raw.holdSeq !== "number" ||
+    !Number.isInteger(raw.holdSeq) ||
+    raw.holdSeq <= 0 ||
+    raw.holdSeq > 1_000_000_000
+  ) {
+    return null;
+  }
+  return { holdSeq: raw.holdSeq };
 }
 
 function validateClockQuery(raw: unknown): ClockQueryPayload | null {
@@ -546,16 +619,36 @@ class WatchPartyController {
 
   private room: TrysteroRoom | null = null;
   private trysteroMod: TrysteroMqttGlobal | null = null;
+  private selfPeerId = "";
   private peerIds = new Set<string>();
+  private peersMeta = new Map<string, PeerMeta>();
   private hostPeerId: string | null = null;
   private knownHostToken = "";
   private rejectedPeerIds = new Set<string>();
+  private explicitHostLeavePeerId: string | null = null;
+  private handoffNotice: WatchPartyHandoffNotice = null;
+  private handoffNoticeTimer: ReturnType<typeof setTimeout> | null = null;
+  private hostHandoffTimer: ReturnType<typeof setTimeout> | null = null;
 
   private helloAction: TrysteroMessageAction<HelloPayload> | null = null;
   private stateAction: TrysteroMessageAction<WatchPartyHostState> | null = null;
   private clockQueryAction: TrysteroMessageAction<ClockQueryPayload> | null = null;
   private clockAnswerAction: TrysteroMessageAction<ClockAnswerPayload> | null = null;
   private fullAction: TrysteroMessageAction<RoomFullPayload> | null = null;
+  private reactAction: TrysteroMessageAction<ReactionPayload> | null = null;
+  private readyAction: TrysteroMessageAction<ReadyAckPayload> | null = null;
+  private hostLeaveAction: TrysteroMessageAction<HostLeavePayload> | null = null;
+
+  private activeHoldSeq: number | null = null;
+  private pendingHoldPeers = new Set<string>();
+  private hostSelfReady = false;
+  private holdReleaseCb: (() => void) | null = null;
+  private holdCapTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private localReactTimestamps: number[] = [];
+  private peerReactTimestamps = new Map<string, number[]>();
+  private reactionListeners = new Set<(id: number, isSelf: boolean) => void>();
+  private lastNominalHostRate = 1;
 
   private hostState: WatchPartyHostState | null = null;
   private hostSeq = 0;
@@ -636,6 +729,20 @@ class WatchPartyController {
     return this.roomCode;
   }
 
+  getLastNominalHostRate(): number {
+    return Number.isFinite(this.lastNominalHostRate) &&
+      this.lastNominalHostRate >= 0.25 &&
+      this.lastNominalHostRate <= 4
+      ? this.lastNominalHostRate
+      : 1;
+  }
+
+  isSyncHoldActive(): boolean {
+    if (this.isHost()) return this.activeHoldSeq !== null;
+    if (this.isGuest()) return Boolean(this.hostState?.hold);
+    return false;
+  }
+
   getSnapshot(): WatchPartySnapshot {
     const peerCount = this.isActive() ? this.peerIds.size + 1 : 0;
     return {
@@ -650,7 +757,177 @@ class WatchPartyController {
       hostState: this.hostState,
       clockOffsetMs: Math.round(this.clockOffsetMs),
       rttMs: this.bestRttMs !== null ? Math.round(this.bestRttMs) : null,
+      handoffNotice: this.handoffNotice,
+      syncHoldActive: this.isSyncHoldActive(),
     };
+  }
+
+  onReaction(
+    listener: (id: number, isSelf: boolean) => void,
+    signal?: AbortSignal
+  ): () => void {
+    this.reactionListeners.add(listener);
+    const cleanup = () => {
+      this.reactionListeners.delete(listener);
+    };
+    if (signal) {
+      if (signal.aborted) {
+        cleanup();
+      } else {
+        signal.addEventListener("abort", cleanup, { once: true });
+      }
+    }
+    return cleanup;
+  }
+
+  private emitReaction(id: number, isSelf: boolean): void {
+    this.reactionListeners.forEach((fn) => {
+      try {
+        fn(id, isSelf);
+      } catch {}
+    });
+  }
+
+  private checkRateLimit(bucket: number[]): boolean {
+    const now = Date.now();
+    while (bucket.length > 0 && now - bucket[0] >= REACT_WINDOW_MS) {
+      bucket.shift();
+    }
+    if (bucket.length >= MAX_REACTIONS_PER_SEC) {
+      return false;
+    }
+    bucket.push(now);
+    return true;
+  }
+
+  sendReaction(rawId: number): boolean {
+    if (!this.isActive()) return false;
+    const id = Math.floor(rawId);
+    if (!Number.isInteger(id) || id < 1 || id > 6) return false;
+    if (!this.checkRateLimit(this.localReactTimestamps)) {
+      return false;
+    }
+    this.emitReaction(id, true);
+    if (this.reactAction && this.peerIds.size > 0) {
+      const targets = Array.from(this.peerIds);
+      void this.reactAction.send({ id }, { target: targets }).catch(() => {});
+    }
+    return true;
+  }
+
+  private setHandoffNotice(notice: WatchPartyHandoffNotice): void {
+    if (this.handoffNoticeTimer !== null) {
+      clearTimeout(this.handoffNoticeTimer);
+      this.handoffNoticeTimer = null;
+    }
+    this.handoffNotice = notice;
+    if (notice !== null) {
+      this.handoffNoticeTimer = setTimeout(() => {
+        this.handoffNoticeTimer = null;
+        this.handoffNotice = null;
+      }, HANDOFF_NOTICE_MS);
+    }
+  }
+
+  private clearHoldState(emitChange = false): void {
+    if (this.holdCapTimer !== null) {
+      clearTimeout(this.holdCapTimer);
+      this.holdCapTimer = null;
+    }
+    const hadHold = this.activeHoldSeq !== null;
+    this.activeHoldSeq = null;
+    this.pendingHoldPeers.clear();
+    this.hostSelfReady = false;
+    this.holdReleaseCb = null;
+    if (emitChange && hadHold) {
+      this.emit("hold-change");
+    }
+  }
+
+  beginHostReadyHold(
+    draft: WatchPartyHostStateDraft,
+    reason: "media" | "seek",
+    onRelease: () => void
+  ): number | null {
+    if (!this.isHost() || this.peerIds.size === 0) return null;
+    this.clearHoldState(false);
+    if (this.seekDebounceTimer !== null) {
+      clearTimeout(this.seekDebounceTimer);
+      this.seekDebounceTimer = null;
+    }
+    const holdSeq = ++this.hostSeq;
+    this.activeHoldSeq = holdSeq;
+    this.pendingHoldPeers = new Set(this.peerIds);
+    this.hostSelfReady = false;
+    this.holdReleaseCb = onRelease;
+
+    const payload: WatchPartyHostState = {
+      media: draft.media,
+      playing: false,
+      buffering: true,
+      currentTime: Number.isFinite(draft.currentTime) && draft.currentTime >= 0 ? draft.currentTime : 0,
+      playbackRate:
+        Number.isFinite(draft.playbackRate) && draft.playbackRate >= 0.25 && draft.playbackRate <= 4
+          ? draft.playbackRate
+          : 1,
+      sentAt: Date.now(),
+      seq: holdSeq,
+      reason,
+      hold: true,
+      holdSeq,
+    };
+    this.hostState = payload;
+    this.lastNominalHostRate = payload.playbackRate;
+    if (this.stateAction && this.peerIds.size > 0) {
+      const targets = Array.from(this.peerIds);
+      void this.stateAction.send(payload, { target: targets }).catch(() => {});
+    }
+
+    this.holdCapTimer = setTimeout(() => {
+      if (this.activeHoldSeq === holdSeq) {
+        debugLog(`Ready-Hold #${holdSeq} hit ${READY_HOLD_CAP_MS}ms cap; releasing`);
+        this.releaseHostReadyHold();
+      }
+    }, READY_HOLD_CAP_MS);
+
+    this.emit("hold-change");
+    debugLog(`Ready-Hold #${holdSeq} started (${reason}) waiting on ${this.pendingHoldPeers.size} peer(s)`);
+    return holdSeq;
+  }
+
+  markHostReadyForHold(holdSeq?: number): void {
+    if (!this.isHost() || this.activeHoldSeq === null) return;
+    if (holdSeq !== undefined && holdSeq !== this.activeHoldSeq) return;
+    this.hostSelfReady = true;
+    if (this.pendingHoldPeers.size === 0) {
+      debugLog(`Ready-Hold #${this.activeHoldSeq} all peers ready; releasing`);
+      this.releaseHostReadyHold();
+    }
+  }
+
+  cancelHostReadyHold(): void {
+    if (this.activeHoldSeq === null) return;
+    debugLog(`Ready-Hold #${this.activeHoldSeq} canceled`);
+    this.clearHoldState(true);
+  }
+
+  private releaseHostReadyHold(): void {
+    const cb = this.holdReleaseCb;
+    this.clearHoldState(true);
+    if (cb) {
+      try {
+        cb();
+      } catch {}
+    }
+  }
+
+  sendGuestReady(holdSeq: number): void {
+    if (!this.isGuest() || !this.hostPeerId || !this.readyAction) return;
+    if (!Number.isInteger(holdSeq) || holdSeq <= 0) return;
+    void this.readyAction
+      .send({ holdSeq }, { target: this.hostPeerId })
+      .catch(() => {});
+    debugLog(`Sent wp-ready ack for holdSeq=${holdSeq}`);
   }
 
   subscribe(listener: WatchPartyListener, signal?: AbortSignal): () => void {
@@ -702,6 +979,14 @@ class WatchPartyController {
       clearTimeout(this.seekDebounceTimer);
       this.seekDebounceTimer = null;
     }
+    if (this.hostHandoffTimer !== null) {
+      clearTimeout(this.hostHandoffTimer);
+      this.hostHandoffTimer = null;
+    }
+    if (this.holdCapTimer !== null) {
+      clearTimeout(this.holdCapTimer);
+      this.holdCapTimer = null;
+    }
   }
 
   private detachGuestVideoTracking(): void {
@@ -716,6 +1001,7 @@ class WatchPartyController {
 
   private resetRoomState(): void {
     this.clearTimers();
+    this.clearHoldState(false);
     this.detachGuestVideoTracking();
     if (this.room) {
       try {
@@ -728,10 +1014,18 @@ class WatchPartyController {
     this.clockQueryAction = null;
     this.clockAnswerAction = null;
     this.fullAction = null;
+    this.reactAction = null;
+    this.readyAction = null;
+    this.hostLeaveAction = null;
+    this.selfPeerId = "";
     this.peerIds.clear();
+    this.peersMeta.clear();
+    this.peerReactTimestamps.clear();
+    this.localReactTimestamps = [];
     this.rejectedPeerIds.clear();
     this.hostPeerId = null;
     this.knownHostToken = "";
+    this.explicitHostLeavePeerId = null;
     this.hostDisconnected = false;
     this.connecting = false;
     this.clockOffsetMs = 0;
@@ -790,7 +1084,29 @@ class WatchPartyController {
   leaveRoom(errorCode: WatchPartyErrorCode = null): void {
     this.activeJoinGen++;
     const prevRole = this.role;
+    if (
+      prevRole === "host" &&
+      errorCode === null &&
+      this.peerIds.size > 0 &&
+      this.hostLeaveAction &&
+      this.room
+    ) {
+      // Flush explicit leave notice over DataChannel before tearing down the WebRTC room
+      const leavingRoom = this.room;
+      const action = this.hostLeaveAction;
+      const targets = Array.from(this.peerIds);
+      this.room = null;
+      try {
+        void action.send({ reason: "leave" }, { target: targets }).catch(() => {});
+      } catch {}
+      setTimeout(() => {
+        try {
+          void leavingRoom.leave();
+        } catch {}
+      }, HOST_LEAVE_FLUSH_MS);
+    }
     this.resetRoomState();
+    this.setHandoffNotice(null);
     this.role = "idle";
     this.roomCode = "";
     this.hostToken = "";
@@ -874,6 +1190,17 @@ class WatchPartyController {
 
     this.room = room;
     this.connecting = role === "guest";
+    this.selfPeerId = generateHostToken().slice(0, 20);
+    if (typeof room.getSelf === "function") {
+      void room
+        .getSelf()
+        .then((selfInfo) => {
+          if (gen === this.activeJoinGen && selfInfo?.peerId) {
+            this.selfPeerId = selfInfo.peerId;
+          }
+        })
+        .catch(() => {});
+    }
     this.wireRoomHandlers(room, gen);
     this.startTimers(gen);
 
@@ -930,6 +1257,9 @@ class WatchPartyController {
     this.clockQueryAction = room.makeAction<ClockQueryPayload>("wp-clk-q");
     this.clockAnswerAction = room.makeAction<ClockAnswerPayload>("wp-clk-a");
     this.fullAction = room.makeAction<RoomFullPayload>("wp-full");
+    this.reactAction = room.makeAction<ReactionPayload>("wp-react");
+    this.readyAction = room.makeAction<ReadyAckPayload>("wp-ready");
+    this.hostLeaveAction = room.makeAction<HostLeavePayload>("wp-host-leave");
 
     room.onError((err) => {
       if (gen !== this.activeJoinGen) return;
@@ -953,6 +1283,13 @@ class WatchPartyController {
       }
 
       this.peerIds.add(peerId);
+      if (!this.peersMeta.has(peerId)) {
+        this.peersMeta.set(peerId, {
+          peerId,
+          role: "guest",
+          joinedAt: Date.now(),
+        });
+      }
       this.attachPeerDebugListeners(room, peerId, gen);
 
       const hello: HelloPayload = {
@@ -987,13 +1324,38 @@ class WatchPartyController {
     room.onPeerLeave(({ peerId }) => {
       if (gen !== this.activeJoinGen) return;
       this.rejectedPeerIds.delete(peerId);
+      this.peersMeta.delete(peerId);
+      this.peerReactTimestamps.delete(peerId);
       const hadPeer = this.peerIds.delete(peerId);
       debugLog("onPeerLeave:", peerId);
+
+      if (this.role === "host" && this.activeHoldSeq !== null) {
+        if (this.pendingHoldPeers.delete(peerId) && this.hostSelfReady && this.pendingHoldPeers.size === 0) {
+          this.releaseHostReadyHold();
+        }
+      }
+
+      if (this.explicitHostLeavePeerId === peerId) {
+        this.explicitHostLeavePeerId = null;
+        return;
+      }
+
       if (this.role === "guest" && peerId === this.hostPeerId) {
+        const droppedHostId = peerId;
         this.hostPeerId = null;
         this.hostDisconnected = true;
         this.connecting = false;
         this.emit("host-disconnected");
+        if (this.hostHandoffTimer !== null) {
+          clearTimeout(this.hostHandoffTimer);
+        }
+        this.hostHandoffTimer = setTimeout(() => {
+          this.hostHandoffTimer = null;
+          if (gen !== this.activeJoinGen) return;
+          if (this.role === "guest" && this.hostDisconnected && this.hostPeerId === null) {
+            this.promoteNextHost(droppedHostId, "timeout");
+          }
+        }, HOST_HANDOFF_GRACE_MS);
       } else if (hadPeer) {
         this.emit("peers-change");
       }
@@ -1003,7 +1365,12 @@ class WatchPartyController {
       if (gen !== this.activeJoinGen || this.rejectedPeerIds.has(peerId)) return;
       const msg = validateHelloPayload(raw);
       if (!msg) return;
-      debugLog("hello from", peerId, msg.role);
+      this.peersMeta.set(peerId, {
+        peerId,
+        role: msg.role,
+        joinedAt: msg.joinedAt,
+      });
+      debugLog("hello from", peerId, msg.role, `joinedAt=${msg.joinedAt}`);
 
       if (this.role === "guest" && msg.role === "host") {
         const isFirstHost = !this.knownHostToken;
@@ -1011,6 +1378,10 @@ class WatchPartyController {
           this.knownHostToken && msg.hostToken && msg.hostToken === this.knownHostToken
         );
         if (isFirstHost || isReclaimingHost || this.hostPeerId === null) {
+          if (this.hostHandoffTimer !== null) {
+            clearTimeout(this.hostHandoffTimer);
+            this.hostHandoffTimer = null;
+          }
           if (msg.hostToken && (isFirstHost || isReclaimingHost)) {
             this.knownHostToken = msg.hostToken;
           }
@@ -1061,10 +1432,47 @@ class WatchPartyController {
       }
       this.lastAcceptedHostSeq = msg.seq;
       this.hostState = msg;
+      this.lastNominalHostRate = msg.playbackRate;
       this.hostDisconnected = false;
       this.connecting = false;
       this.handleGuestIncomingState(msg);
       this.emit("host-state");
+    });
+
+    this.reactAction.onMessage((raw, { peerId }) => {
+      if (gen !== this.activeJoinGen || this.rejectedPeerIds.has(peerId)) return;
+      const msg = validateReactionPayload(raw);
+      if (!msg) return;
+      let bucket = this.peerReactTimestamps.get(peerId);
+      if (!bucket) {
+        bucket = [];
+        this.peerReactTimestamps.set(peerId, bucket);
+      }
+      if (!this.checkRateLimit(bucket)) return;
+      this.emitReaction(msg.id, false);
+    });
+
+    this.readyAction.onMessage((raw, { peerId }) => {
+      if (gen !== this.activeJoinGen || this.role !== "host") return;
+      if (this.rejectedPeerIds.has(peerId) || this.activeHoldSeq === null) return;
+      const msg = validateReadyAckPayload(raw);
+      if (!msg || msg.holdSeq !== this.activeHoldSeq) return;
+      this.pendingHoldPeers.delete(peerId);
+      debugLog(`Received wp-ready from ${peerId} (remaining=${this.pendingHoldPeers.size}, hostReady=${this.hostSelfReady})`);
+      if (this.hostSelfReady && this.pendingHoldPeers.size === 0) {
+        this.releaseHostReadyHold();
+      }
+    });
+
+    this.hostLeaveAction.onMessage((raw, { peerId }) => {
+      if (gen !== this.activeJoinGen || this.role !== "guest") return;
+      if (peerId !== this.hostPeerId) return;
+      if (!isPlainRecord(raw) || raw.reason !== "leave") return;
+      debugLog("Host explicitly left room:", peerId);
+      this.explicitHostLeavePeerId = peerId;
+      this.peerIds.delete(peerId);
+      this.peersMeta.delete(peerId);
+      this.promoteNextHost(peerId, "explicit-leave");
     });
 
     this.clockQueryAction.onMessage((raw, { peerId }) => {
@@ -1146,6 +1554,100 @@ class WatchPartyController {
         `Peer ${peerId} candidate pair: local=${local?.candidateType || "?"} (${local?.protocol || "?"}) <-> remote=${remote?.candidateType || "?"} (${remote?.protocol || "?"})`
       );
     } catch {}
+  }
+
+  private promoteNextHost(departedHostPeerId: string, reason: "explicit-leave" | "timeout"): void {
+    if (this.hostHandoffTimer !== null) {
+      clearTimeout(this.hostHandoffTimer);
+      this.hostHandoffTimer = null;
+    }
+    const candidates: Array<{ peerId: string; joinedAt: number }> = [
+      { peerId: this.selfPeerId, joinedAt: this.joinedAt },
+    ];
+    this.peerIds.forEach((pid) => {
+      if (pid === departedHostPeerId) return;
+      const meta = this.peersMeta.get(pid);
+      candidates.push({
+        peerId: pid,
+        joinedAt: meta ? meta.joinedAt : Number.MAX_SAFE_INTEGER,
+      });
+    });
+    candidates.sort((a, b) => a.joinedAt - b.joinedAt || a.peerId.localeCompare(b.peerId));
+    const winner = candidates[0];
+    if (!winner) return;
+
+    debugLog(`Host handoff (${reason}): winner=${winner.peerId}, self=${this.selfPeerId}`);
+
+    if (winner.peerId === this.selfPeerId) {
+      this.role = "host";
+      this.hostToken = generateHostToken();
+      this.hostPeerId = null;
+      this.knownHostToken = "";
+      this.hostDisconnected = false;
+      this.connecting = false;
+      this.lastAcceptedHostSeq = -1;
+      this.lastHardSeekSeq = -1;
+      this.lastAppliedRateSeq = -1;
+      saveStoredSession({
+        roomCode: this.roomCode,
+        role: "host",
+        hostToken: this.hostToken,
+        joinedAt: this.joinedAt,
+      });
+      this.setHandoffNotice("promoted");
+
+      if (this.hostStateProvider) {
+        try {
+          const draft = this.hostStateProvider();
+          this.hostSeq++;
+          this.hostState = {
+            ...draft,
+            sentAt: Date.now(),
+            seq: this.hostSeq,
+            reason: "snapshot",
+          };
+        } catch {}
+      } else if (this.hostState) {
+        this.hostSeq++;
+        this.hostState = {
+          media: this.hostState.media,
+          playing: this.hostState.playing,
+          buffering: false,
+          currentTime: this.hostState.currentTime,
+          playbackRate: this.hostState.playbackRate,
+          sentAt: Date.now(),
+          seq: this.hostSeq,
+          reason: "snapshot",
+        };
+      }
+
+      if (this.peerIds.size > 0) {
+        const targets = Array.from(this.peerIds);
+        void this.helloAction
+          ?.send(
+            { role: "host", hostToken: this.hostToken, joinedAt: this.joinedAt },
+            { target: targets }
+          )
+          .catch(() => {});
+        if (this.hostState) {
+          void this.stateAction
+            ?.send(this.hostState, { target: targets })
+            .catch(() => {});
+        }
+      }
+
+      this.emit("role-change");
+    } else {
+      this.hostPeerId = winner.peerId;
+      this.knownHostToken = "";
+      this.hostDisconnected = false;
+      this.connecting = false;
+      this.lastAcceptedHostSeq = -1;
+      this.lastHardSeekSeq = -1;
+      this.lastAppliedRateSeq = -1;
+      this.setHandoffNotice("switched");
+      this.emit("host-handoff");
+    }
   }
 
   private sendClockQueryToHost(): void {
@@ -1263,6 +1765,17 @@ class WatchPartyController {
     const curPath = window.location.pathname || "/";
     if (state.media === null) {
       if (curPath.startsWith("/player/")) {
+        const fsEl =
+          document.fullscreenElement || (document as any).webkitFullscreenElement;
+        if (fsEl) {
+          if (document.exitFullscreen) {
+            document.exitFullscreen().catch(() => {});
+          } else {
+            try {
+              (document as any).webkitExitFullscreen?.();
+            } catch {}
+          }
+        }
         debugLog("Host returned to browse; navigating guest to /");
         this.navigator("/");
       }

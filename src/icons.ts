@@ -225,4 +225,46 @@ export const icons = {
       className,
       { size }
     ),
+  reactSmile: (className = "", size = 18) =>
+    svg(
+      `<circle cx="12" cy="12" r="9.5"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><circle cx="9" cy="9.5" r="0.7" fill="currentColor"/><circle cx="15" cy="9.5" r="0.7" fill="currentColor"/>`,
+      className,
+      { size, strokeWidth: 1.8 }
+    ),
+  reactLaugh: (className = "", size = 18) =>
+    svg(
+      `<circle cx="12" cy="12" r="9.5"/><path d="M7.5 13.5h9a4.5 4.5 0 0 1-9 0Z"/><path d="m7.5 9.8 2.2-1.2"/><path d="m16.5 9.8-2.2-1.2"/>`,
+      className,
+      { size, strokeWidth: 1.8 }
+    ),
+  reactFire: (className = "", size = 18) =>
+    svg(
+      `<path d="M12 2.5c2.2 3.1 6.5 6.2 6.5 11.1a6.5 6.5 0 0 1-13 0c0-2.6 1.2-4.6 2.6-6 .2 1.8 1 2.9 2 3.2C9.8 8.3 10.6 5.2 12 2.5Z"/>`,
+      className,
+      { size, strokeWidth: 1.8 }
+    ),
+  reactWow: (className = "", size = 18) =>
+    svg(
+      `<circle cx="12" cy="12" r="9.5"/><circle cx="9" cy="9.5" r="0.7" fill="currentColor"/><circle cx="15" cy="9.5" r="0.7" fill="currentColor"/><ellipse cx="12" cy="15.2" rx="2.1" ry="2.4"/>`,
+      className,
+      { size, strokeWidth: 1.8 }
+    ),
+  reactSad: (className = "", size = 18) =>
+    svg(
+      `<circle cx="12" cy="12" r="9.5"/><circle cx="9" cy="9.5" r="0.7" fill="currentColor"/><circle cx="15" cy="9.5" r="0.7" fill="currentColor"/><path d="M8.5 16c1-1.6 2.2-2.2 3.5-2.2s2.5.6 3.5 2.2"/><path d="M17.2 11.2c.6 1 .9 1.7.9 2.2a1 1 0 0 1-2 0c0-.5.4-1.2 1.1-2.2Z"/>`,
+      className,
+      { size, strokeWidth: 1.8 }
+    ),
+  reactAngry: (className = "", size = 18) =>
+    svg(
+      `<circle cx="12" cy="12" r="9.5"/><path d="m7.6 8.8 3 1.4"/><path d="m16.4 8.8-3 1.4"/><path d="M8.5 16c1-1.4 2.2-2 3.5-2s2.5.6 3.5 2"/>`,
+      className,
+      { size, strokeWidth: 1.8 }
+    ),
+  reactPoop: (className = "", size = 18) =>
+    svg(
+      `<path d="M12 4.5c.8 1.2 1 2.2.4 3.2 2 .1 3.3 1.3 3.1 3 2 .4 3.1 1.7 2.8 3.3 1.5.7 2.2 2 1.7 3.5-.5 1.3-1.8 2-3.4 2H7.4c-1.6 0-2.9-.7-3.4-2-.5-1.5.2-2.8 1.7-3.5-.3-1.6.8-2.9 2.8-3.3-.2-1.7 1.1-2.9 3.1-3-.6-1-.4-2 .4-3.2Z"/>`,
+      className,
+      { size, strokeWidth: 1.8 }
+    ),
 };

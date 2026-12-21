@@ -4651,13 +4651,14 @@ export function mount(
     if (event === "role-change") {
       const wasGuest = prevWpRole === "guest";
       prevWpRole = snap.role;
-      syncHostVideoListeners();
+      // Reset any active drift nudge BEFORE binding Host ratechange listener so 1.04x->1x does not rebroadcast
       if (wasGuest && snap.role !== "guest" && hlsController) {
         hlsController.getVideoElement().playbackRate = watchParty.getLastNominalHostRate();
         clearGuestReadyWaiter();
         lastAckedHoldSeq = -1;
         hlsController.setSyncHoldBanner(false);
       }
+      syncHostVideoListeners();
       if (watchParty.isHost()) {
         guestAutoplayBlockedMode = "none";
         failedHostSourceId = null;

@@ -19,7 +19,7 @@ const DRIFT_NUDGE_ENTER_SEC = 0.35;
 const DRIFT_NUDGE_EXIT_SEC = 0.15;
 const DRIFT_NUDGE_FACTOR = 0.04;
 const READY_HOLD_CAP_MS = 2_800;
-const HOST_HANDOFF_GRACE_MS = 5_000;
+const HOST_HANDOFF_GRACE_MS = 8_000;
 const HANDOFF_NOTICE_MS = 3_800;
 const REACT_WINDOW_MS = 1_000;
 const MAX_REACTIONS_PER_SEC = 4;
@@ -114,12 +114,14 @@ interface StoredSession {
   role: "host" | "guest";
   hostToken: string;
   joinedAt: number;
+  hostEpoch?: number;
 }
 
 interface HelloPayload {
   role: "host" | "guest";
   hostToken?: string;
   joinedAt: number;
+  hostEpoch?: number;
 }
 
 interface ClockQueryPayload {
@@ -151,6 +153,7 @@ interface PeerMeta {
   peerId: string;
   role: "host" | "guest";
   joinedAt: number;
+  hostEpoch?: number;
 }
 
 interface TrysteroPeerContext {
@@ -305,11 +308,19 @@ function readStoredSession(): StoredSession | null {
       typeof parsed.joinedAt === "number" &&
       Number.isFinite(parsed.joinedAt)
     ) {
+      const hostEpoch =
+        typeof parsed.hostEpoch === "number" &&
+        Number.isInteger(parsed.hostEpoch) &&
+        parsed.hostEpoch >= 0 &&
+        parsed.hostEpoch <= 1_000_000
+          ? parsed.hostEpoch
+          : 0;
       return {
         roomCode: parsed.roomCode,
         role: parsed.role,
         hostToken: parsed.hostToken,
         joinedAt: parsed.joinedAt,
+        hostEpoch,
       };
     }
   } catch {}
@@ -349,10 +360,23 @@ function validateHelloPayload(raw: unknown): HelloPayload | null {
     return null;
   }
   const hostToken = validateOptionalShortString(raw.hostToken, 128);
+  let hostEpoch: number | undefined;
+  if (raw.hostEpoch !== undefined) {
+    if (
+      typeof raw.hostEpoch !== "number" ||
+      !Number.isInteger(raw.hostEpoch) ||
+      raw.hostEpoch < 0 ||
+      raw.hostEpoch > 1_000_000
+    ) {
+      return null;
+    }
+    hostEpoch = raw.hostEpoch;
+  }
   return {
     role: raw.role,
     ...(hostToken ? { hostToken } : {}),
     joinedAt: raw.joinedAt,
+    ...(hostEpoch !== undefined ? { hostEpoch } : {}),
   };
 }
 
@@ -610,6 +634,9 @@ class WatchPartyController {
   private role: WatchPartyRole = "idle";
   private roomCode = "";
   private hostToken = "";
+  private hostEpoch = 0;
+  private knownHostEpoch = 0;
+  private isGuestProgrammaticNav = false;
   private joinedAt = 0;
   private connecting = false;
   private errorCode: WatchPartyErrorCode = null;
@@ -1025,6 +1052,9 @@ class WatchPartyController {
     this.rejectedPeerIds.clear();
     this.hostPeerId = null;
     this.knownHostToken = "";
+    this.hostEpoch = 0;
+    this.knownHostEpoch = 0;
+    this.isGuestProgrammaticNav = false;
     this.explicitHostLeavePeerId = null;
     this.hostDisconnected = false;
     this.connecting = false;
@@ -1040,6 +1070,7 @@ class WatchPartyController {
     resumeCode?: string;
     resumeHostToken?: string;
     resumeJoinedAt?: number;
+    resumeHostEpoch?: number;
   }): Promise<boolean> {
     if (!isWatchPartySupported()) return false;
     const code =
@@ -1048,7 +1079,11 @@ class WatchPartyController {
         : generateRoomCode();
     const token = opts?.resumeHostToken || generateHostToken();
     const joinedAt = opts?.resumeJoinedAt || Date.now();
-    return this.enterRoom("host", code, token, joinedAt);
+    const hostEpoch =
+      typeof opts?.resumeHostEpoch === "number" && Number.isInteger(opts.resumeHostEpoch) && opts.resumeHostEpoch >= 0
+        ? opts.resumeHostEpoch
+        : 0;
+    return this.enterRoom("host", code, token, joinedAt, hostEpoch);
   }
 
   async joinRoom(rawCode: string): Promise<boolean> {
@@ -1074,10 +1109,11 @@ class WatchPartyController {
         resumeCode: saved.roomCode,
         resumeHostToken: saved.hostToken,
         resumeJoinedAt: saved.joinedAt,
+        resumeHostEpoch: saved.hostEpoch ?? 0,
       });
     } else {
       this.lastJoinCode = saved.roomCode;
-      void this.enterRoom("guest", saved.roomCode, "", saved.joinedAt);
+      void this.enterRoom("guest", saved.roomCode, "", saved.joinedAt, saved.hostEpoch ?? 0);
     }
   }
 
@@ -1110,6 +1146,8 @@ class WatchPartyController {
     this.role = "idle";
     this.roomCode = "";
     this.hostToken = "";
+    this.hostEpoch = 0;
+    this.knownHostEpoch = 0;
     this.joinedAt = 0;
     this.hostState = null;
     this.hostSeq = 0;
@@ -1125,13 +1163,16 @@ class WatchPartyController {
     role: "host" | "guest",
     code: string,
     hostToken: string,
-    joinedAt: number
+    joinedAt: number,
+    hostEpoch = 0
   ): Promise<boolean> {
     const gen = ++this.activeJoinGen;
     this.resetRoomState();
     this.role = role;
     this.roomCode = code;
     this.hostToken = hostToken;
+    this.hostEpoch = hostEpoch;
+    this.knownHostEpoch = hostEpoch;
     this.joinedAt = joinedAt;
     this.connecting = true;
     this.errorCode = null;
@@ -1153,6 +1194,7 @@ class WatchPartyController {
       role,
       hostToken,
       joinedAt,
+      hostEpoch,
     };
     saveStoredSession(session);
 
@@ -1295,6 +1337,7 @@ class WatchPartyController {
       const hello: HelloPayload = {
         role: this.role === "host" ? "host" : "guest",
         ...(this.role === "host" && this.hostToken ? { hostToken: this.hostToken } : {}),
+        ...(this.role === "host" ? { hostEpoch: this.hostEpoch } : {}),
         joinedAt: this.joinedAt,
       };
       void this.helloAction?.send(hello, { target: peerId }).catch(() => {});
@@ -1365,24 +1408,105 @@ class WatchPartyController {
       if (gen !== this.activeJoinGen || this.rejectedPeerIds.has(peerId)) return;
       const msg = validateHelloPayload(raw);
       if (!msg) return;
+      const prevMeta = this.peersMeta.get(peerId);
+      const msgEpoch = msg.hostEpoch ?? 0;
       this.peersMeta.set(peerId, {
         peerId,
         role: msg.role,
         joinedAt: msg.joinedAt,
+        hostEpoch: msgEpoch,
       });
-      debugLog("hello from", peerId, msg.role, `joinedAt=${msg.joinedAt}`);
+      debugLog("hello from", peerId, msg.role, `joinedAt=${msg.joinedAt}`, `epoch=${msgEpoch}`);
 
+      // Case A: Dual-host conflict resolution (higher epoch -> earlier joinedAt -> smaller peerId)
+      if (this.role === "host" && msg.role === "host") {
+        const cmp = this.compareHostPriority(
+          msgEpoch,
+          msg.joinedAt,
+          peerId,
+          this.hostEpoch,
+          this.joinedAt,
+          this.selfPeerId
+        );
+        if (cmp > 0) {
+          debugLog(`Dual-host conflict: yielding to ${peerId} (epoch ${msgEpoch} vs ${this.hostEpoch})`);
+          this.yieldToHost(peerId, msg);
+        } else {
+          debugLog(`Dual-host conflict: keeping host over ${peerId} (epoch ${this.hostEpoch} vs ${msgEpoch})`);
+          void this.helloAction
+            ?.send(
+              {
+                role: "host",
+                ...(this.hostToken ? { hostToken: this.hostToken } : {}),
+                hostEpoch: this.hostEpoch,
+                joinedAt: this.joinedAt,
+              },
+              { target: peerId }
+            )
+            .catch(() => {});
+        }
+        return;
+      }
+
+      // Case B: Peer stepped down from dual-host -> send fresh snapshot immediately
+      if (this.role === "host" && msg.role === "guest" && prevMeta?.role === "host") {
+        if (this.hostStateProvider) {
+          try {
+            const draft = this.hostStateProvider();
+            this.hostSeq++;
+            this.hostState = {
+              ...draft,
+              sentAt: Date.now(),
+              seq: this.hostSeq,
+              reason: "snapshot",
+            };
+          } catch {}
+        }
+        if (this.hostState) {
+          void this.stateAction?.send(this.hostState, { target: peerId }).catch(() => {});
+        }
+        return;
+      }
+
+      // Case C: Guest receiving a host hello
       if (this.role === "guest" && msg.role === "host") {
+        if (msgEpoch < this.knownHostEpoch) {
+          debugLog(`Ignoring stale lower-epoch host ${peerId} (epoch ${msgEpoch} < ${this.knownHostEpoch})`);
+          return;
+        }
+        const isSupersedingEpoch = msgEpoch > this.knownHostEpoch;
         const isFirstHost = !this.knownHostToken;
         const isReclaimingHost = Boolean(
           this.knownHostToken && msg.hostToken && msg.hostToken === this.knownHostToken
         );
-        if (isFirstHost || isReclaimingHost || this.hostPeerId === null) {
+        let beatsCurrentHost = false;
+        if (!isSupersedingEpoch && this.hostPeerId && this.hostPeerId !== peerId) {
+          const curHostMeta = this.peersMeta.get(this.hostPeerId);
+          beatsCurrentHost =
+            this.compareHostPriority(
+              msgEpoch,
+              msg.joinedAt,
+              peerId,
+              this.knownHostEpoch,
+              curHostMeta ? curHostMeta.joinedAt : Number.MAX_SAFE_INTEGER,
+              this.hostPeerId
+            ) > 0;
+        }
+        if (
+          isSupersedingEpoch ||
+          isFirstHost ||
+          isReclaimingHost ||
+          this.hostPeerId === null ||
+          beatsCurrentHost
+        ) {
           if (this.hostHandoffTimer !== null) {
             clearTimeout(this.hostHandoffTimer);
             this.hostHandoffTimer = null;
           }
-          if (msg.hostToken && (isFirstHost || isReclaimingHost)) {
+          if (isSupersedingEpoch) {
+            this.knownHostEpoch = msgEpoch;
+            this.knownHostToken = msg.hostToken || "";
+          } else if (msg.hostToken && (isFirstHost || isReclaimingHost || beatsCurrentHost)) {
             this.knownHostToken = msg.hostToken;
           }
           const wasDisconnected = this.hostDisconnected;
@@ -1395,7 +1519,7 @@ class WatchPartyController {
             this.connectTimeoutTimer = null;
           }
           if (prevHostPeerId !== peerId) {
-            // Reset seq/clock window so Host F5 refresh is accepted immediately
+            // Reset seq/clock window so Host F5 refresh or handoff is accepted immediately
             this.lastHardSeekSeq = -1;
             this.lastAppliedRateSeq = -1;
             this.lastAcceptedHostSeq = -1;
@@ -1556,6 +1680,55 @@ class WatchPartyController {
     } catch {}
   }
 
+  private compareHostPriority(
+    epochA: number,
+    joinedAtA: number,
+    peerIdA: string,
+    epochB: number,
+    joinedAtB: number,
+    peerIdB: string
+  ): number {
+    if (epochA !== epochB) return epochA - epochB;
+    if (joinedAtA !== joinedAtB) return joinedAtB - joinedAtA;
+    return peerIdB.localeCompare(peerIdA);
+  }
+
+  private yieldToHost(newHostPeerId: string, msg: HelloPayload): void {
+    this.clearHoldState(false);
+    const nextEpoch = msg.hostEpoch ?? 0;
+    this.role = "guest";
+    this.hostToken = "";
+    this.hostPeerId = newHostPeerId;
+    this.knownHostToken = msg.hostToken || "";
+    this.hostEpoch = nextEpoch;
+    this.knownHostEpoch = nextEpoch;
+    this.hostState = null;
+    this.hostSeq = 0;
+    this.lastAcceptedHostSeq = -1;
+    this.lastHardSeekSeq = -1;
+    this.lastAppliedRateSeq = -1;
+    this.bestRttMs = null;
+    this.bestRttAtMs = 0;
+    this.hostDisconnected = false;
+    this.connecting = false;
+    saveStoredSession({
+      roomCode: this.roomCode,
+      role: "guest",
+      hostToken: "",
+      joinedAt: this.joinedAt,
+      hostEpoch: nextEpoch,
+    });
+    if (this.peerIds.size > 0) {
+      const targets = Array.from(this.peerIds);
+      void this.helloAction
+        ?.send({ role: "guest", joinedAt: this.joinedAt }, { target: targets })
+        .catch(() => {});
+    }
+    this.sendClockQueryToHost();
+    this.setHandoffNotice("switched");
+    this.emit("role-change");
+  }
+
   private promoteNextHost(departedHostPeerId: string, reason: "explicit-leave" | "timeout"): void {
     if (this.hostHandoffTimer !== null) {
       clearTimeout(this.hostHandoffTimer);
@@ -1581,6 +1754,8 @@ class WatchPartyController {
     if (winner.peerId === this.selfPeerId) {
       this.role = "host";
       this.hostToken = generateHostToken();
+      this.hostEpoch = Math.max(this.hostEpoch, this.knownHostEpoch) + 1;
+      this.knownHostEpoch = this.hostEpoch;
       this.hostPeerId = null;
       this.knownHostToken = "";
       this.hostDisconnected = false;
@@ -1593,6 +1768,7 @@ class WatchPartyController {
         role: "host",
         hostToken: this.hostToken,
         joinedAt: this.joinedAt,
+        hostEpoch: this.hostEpoch,
       });
       this.setHandoffNotice("promoted");
 
@@ -1602,6 +1778,8 @@ class WatchPartyController {
           this.hostSeq++;
           this.hostState = {
             ...draft,
+            // Preserve the clean nominal host rate instead of any temporary 1.04x/0.96x drift nudge
+            playbackRate: this.lastNominalHostRate,
             sentAt: Date.now(),
             seq: this.hostSeq,
             reason: "snapshot",
@@ -1614,7 +1792,7 @@ class WatchPartyController {
           playing: this.hostState.playing,
           buffering: false,
           currentTime: this.hostState.currentTime,
-          playbackRate: this.hostState.playbackRate,
+          playbackRate: this.lastNominalHostRate,
           sentAt: Date.now(),
           seq: this.hostSeq,
           reason: "snapshot",
@@ -1625,7 +1803,12 @@ class WatchPartyController {
         const targets = Array.from(this.peerIds);
         void this.helloAction
           ?.send(
-            { role: "host", hostToken: this.hostToken, joinedAt: this.joinedAt },
+            {
+              role: "host",
+              hostToken: this.hostToken,
+              hostEpoch: this.hostEpoch,
+              joinedAt: this.joinedAt,
+            },
             { target: targets }
           )
           .catch(() => {});
@@ -1638,6 +1821,7 @@ class WatchPartyController {
 
       this.emit("role-change");
     } else {
+      this.knownHostEpoch = this.knownHostEpoch + 1;
       this.hostPeerId = winner.peerId;
       this.knownHostToken = "";
       this.hostDisconnected = false;
@@ -1743,6 +1927,17 @@ class WatchPartyController {
   }
 
   onRouteChanged(pathname: string): void {
+    if (this.role === "guest" && !this.isGuestProgrammaticNav) {
+      const hm = this.hostState?.media;
+      if (hm) {
+        const targetPath = `/player/${hm.type}/${hm.id}`;
+        if (pathname !== targetPath) {
+          debugLog("Guest navigated away via browser Back/URL; leaving Watch Party:", pathname);
+          this.leaveRoom();
+        }
+      }
+      return;
+    }
     if (!this.isHost()) return;
     if (!pathname.startsWith("/player/")) {
       if (this.hostState?.media !== null || this.hostState?.playing) {
@@ -1777,14 +1972,24 @@ class WatchPartyController {
           }
         }
         debugLog("Host returned to browse; navigating guest to /");
-        this.navigator("/");
+        this.isGuestProgrammaticNav = true;
+        try {
+          this.navigator("/");
+        } finally {
+          this.isGuestProgrammaticNav = false;
+        }
       }
       return;
     }
     const targetPath = `/player/${state.media.type}/${state.media.id}`;
     if (curPath !== targetPath) {
       debugLog("Host opened media; navigating guest to", targetPath);
-      this.navigator(targetPath);
+      this.isGuestProgrammaticNav = true;
+      try {
+        this.navigator(targetPath);
+      } finally {
+        this.isGuestProgrammaticNav = false;
+      }
     }
   }
 

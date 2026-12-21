@@ -869,8 +869,19 @@ export function showWatchPartyHandoffToast(kind: "promoted" | "switched"): void 
   syncText();
   onLangChange(syncText, signal);
 
+  const fsEl =
+    document.fullscreenElement || (document as any).webkitFullscreenElement;
+  const videoWrap = document.querySelector(".player-video-wrap");
+  const mountTarget =
+    (fsEl instanceof HTMLElement ? fsEl : null) ||
+    (videoWrap instanceof HTMLElement ? videoWrap : null) ||
+    document.body;
+  if (mountTarget !== document.body) {
+    toast.classList.add("is-in-player");
+  }
+
   toast.append(iconEl, textEl);
-  document.body.appendChild(toast);
+  mountTarget.appendChild(toast);
 
   handoffToastTimer = setTimeout(() => {
     handoffToastTimer = null;

@@ -7205,22 +7205,29 @@ html.ios-standalone .modal-backdrop {
 
 .wp-handoff-toast {
   position: fixed;
-  bottom: 84px;
+  top: 50%;
   left: 50%;
-  transform: translateX(-50%);
+  transform: translate(-50%, -50%);
   z-index: 210;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 9px 16px;
+  max-width: calc(100% - 32px);
+  padding: 10px 18px;
   border-radius: 9999px;
-  background-color: rgba(18, 18, 18, 0.94);
-  border: 1px solid rgba(74, 222, 128, 0.35);
-  color: #bbf7d0;
-  font-size: 13px;
+  background-color: rgba(10, 10, 10, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+  font-size: 14px;
   font-weight: 600;
+  white-space: nowrap;
   pointer-events: none;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.72);
+}
+
+.wp-handoff-toast.is-in-player {
+  position: absolute;
+  z-index: 7;
 }
 
 .wp-handoff-toast-icon {

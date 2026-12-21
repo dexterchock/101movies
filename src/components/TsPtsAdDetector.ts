@@ -42,6 +42,7 @@ export interface TsPtsAdDetectorOptions {
   video: HTMLVideoElement;
   getHls: () => HlsType | null;
   isInitialSeekPending?: () => boolean;
+  isDisabled?: () => boolean;
 }
 
 export interface TsPtsAdDetectorController {
@@ -265,7 +266,7 @@ export function unwrapInitPtsToRawSec(
 export function createTsPtsAdDetector(
   options: TsPtsAdDetectorOptions
 ): TsPtsAdDetectorController {
-  const { video, getHls, isInitialSeekPending } = options;
+  const { video, getHls, isInitialSeekPending, isDisabled } = options;
   const levels = new Map<number, LevelPtsState>();
   const skipAttempts = new Map<string, SkipAttemptRecord>();
 
@@ -589,7 +590,7 @@ export function createTsPtsAdDetector(
       }
     }
 
-    if (detectedNew && hls) {
+    if (detectedNew && hls && !isDisabled?.()) {
       checkAndSkip("detected");
     }
   };
@@ -695,6 +696,7 @@ export function createTsPtsAdDetector(
   function checkAndSkip(trigger: "detected" | "timeupdate" | "seek" | "timer"): void {
     clearBoundaryTimer();
     if (destroyed) return;
+    if (isDisabled?.()) return;
     if (trigger === "seek" && isInternalSkip) return;
     if (isInitialSeekPending?.()) return;
     if (video.readyState < 1 || !Number.isFinite(video.currentTime)) return;

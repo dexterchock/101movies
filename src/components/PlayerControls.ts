@@ -26,6 +26,8 @@ export interface PlayerControlsOptions {
   isSeekPreviewAvailable?: () => boolean;
   onSeekPreviewHover?: (timeSec: number) => void;
   onSeekPreviewCancel?: () => void;
+  isGuestLocked?: () => boolean;
+  getDisplayPlaybackRate?: () => number;
 }
 
 export interface PlayerControlsController {
@@ -488,11 +490,18 @@ export function createPlayerControls(
     danmakuBtn.setAttribute("aria-label", dmLabel);
     danmakuBtn.title = dmLabel;
 
-    const rate = video.playbackRate || 1;
+    const rate = options.getDisplayPlaybackRate
+      ? options.getDisplayPlaybackRate()
+      : video.playbackRate || 1;
+    const guestLocked = Boolean(options.isGuestLocked?.());
     speedBtn.textContent = `${rate}x`;
+    speedBtn.disabled = guestLocked;
     speedBtn.classList.toggle("is-active", Math.abs(rate - 1) >= 0.01);
     speedBtn.setAttribute("aria-label", t("player.speedAria"));
     speedBtn.title = t("player.speedAria");
+    if (guestLocked && menuOpen) {
+      closeMenu();
+    }
 
     speedPills.forEach((item) => {
       const isCurrent = Math.abs(item.rate - rate) < 0.01;
@@ -543,6 +552,7 @@ export function createPlayerControls(
   };
 
   const syncPlaybackStatusVisual = () => {
+    const guestLocked = Boolean(options.isGuestLocked?.());
     const isPaused = video.paused || video.ended;
     const playKey = isPaused ? "play" : "pause";
     if (playKey !== lastPlayKey) {
@@ -550,12 +560,16 @@ export function createPlayerControls(
       playBtn.innerHTML = isPaused ? icons.play("", 20) : icons.pause("", 20);
     }
     const playLabel = isPaused ? t("player.playAria") : t("player.pauseAria");
+    playBtn.disabled = guestLocked;
     playBtn.setAttribute("aria-label", playLabel);
     playBtn.title = playLabel;
 
+    progress.classList.toggle("is-wp-locked", guestLocked);
+    progress.tabIndex = guestLocked ? -1 : 0;
+
     const showNextEp = Boolean(options.onNextEpisode);
     nextEpBtn.hidden = !showNextEp;
-    nextEpBtn.disabled = showNextEp && !options.hasNextEpisode?.();
+    nextEpBtn.disabled = guestLocked || (showNextEp && !options.hasNextEpisode?.());
     const nextEpLabel = t("player.nextEpisodeAria");
     nextEpBtn.setAttribute("aria-label", nextEpLabel);
     nextEpBtn.title = nextEpLabel;
@@ -569,7 +583,10 @@ export function createPlayerControls(
     }
     centerPlayBtn.setAttribute("aria-label", t("player.playAria"));
     const showCenterPlay =
-      video.paused && !isDraggingSeek && (video.ended || video.readyState >= 1);
+      !guestLocked &&
+      video.paused &&
+      !isDraggingSeek &&
+      (video.ended || video.readyState >= 1);
     centerPlayBtn.hidden = !showCenterPlay;
 
     const showSpin =
@@ -611,6 +628,7 @@ export function createPlayerControls(
   };
 
   const togglePlay = () => {
+    if (options.isGuestLocked?.()) return;
     if (video.paused || video.ended) {
       video.play().catch(() => {});
     } else {
@@ -902,6 +920,7 @@ export function createPlayerControls(
   progress.addEventListener(
     "pointerdown",
     (e: PointerEvent) => {
+      if (options.isGuestLocked?.()) return;
       e.preventDefault();
       e.stopPropagation();
       if (e.pointerType === "touch") {
@@ -998,6 +1017,7 @@ export function createPlayerControls(
   progress.addEventListener(
     "keydown",
     (e: KeyboardEvent) => {
+      if (options.isGuestLocked?.()) return;
       const dur = getDuration();
       if (dur <= 0) return;
       if (e.code === "ArrowLeft") {
@@ -1085,7 +1105,10 @@ export function createPlayerControls(
       if (singleClickTimer) clearTimeout(singleClickTimer);
       singleClickTimer = setTimeout(() => {
         singleClickTimer = null;
-        if (!destroyed) togglePlay();
+        if (!destroyed) {
+          if (options.isGuestLocked?.()) showControls(true);
+          else togglePlay();
+        }
       }, 180);
     },
     { signal }

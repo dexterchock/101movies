@@ -207,4 +207,22 @@ export const icons = {
       className,
       { size }
     ),
+  users: (className = "", size = 16) =>
+    svg(
+      `<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>`,
+      className,
+      { size }
+    ),
+  link: (className = "", size = 14) =>
+    svg(
+      `<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>`,
+      className,
+      { size }
+    ),
+  logOut: (className = "", size = 14) =>
+    svg(
+      `<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/>`,
+      className,
+      { size }
+    ),
 };

@@ -77,7 +77,8 @@
 
 * **超轻量体积**：约 34 KB，适配 Android TV、Google TV 与各类电视盒子
 * **遥控器友好**：专为大屏优化，完整支持电视遥控器操作
-* **免重装更新**：网页更新自动生效，可在 [Releases](https://github.com/dexterchock/101movies/releases/latest) 下载 [101movies-tv.apk](https://github.com/dexterchock/101movies/releases/latest/download/101movies-tv.apk) 或从 [android-tv/](android-tv/) 自行编译
+* **免重装更新**：网页更新自动生效
+* **下载安装**：在 [Releases](https://github.com/dexterchock/101movies/releases/latest) 下载 [101movies-tv.apk](https://github.com/dexterchock/101movies/releases/latest/download/101movies-tv.apk) 或从 [android-tv/](android-tv/) 自行编译
 
 ## 核心亮点
 

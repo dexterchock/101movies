@@ -241,7 +241,10 @@ export function createPlayerControls(
   speedBtn.className = "pctrl-btn pctrl-speed-btn";
   speedBtn.setAttribute("aria-haspopup", "dialog");
   speedBtn.setAttribute("aria-expanded", "false");
-  speedBtn.textContent = "1x";
+  const speedLabel = document.createElement("span");
+  speedLabel.className = "pctrl-speed-label";
+  speedLabel.textContent = "1x";
+  speedBtn.appendChild(speedLabel);
 
   const menuEl = document.createElement("div");
   menuEl.className = "pctrl-menu";
@@ -300,18 +303,18 @@ export function createPlayerControls(
   fsBtn.type = "button";
   fsBtn.className = "pctrl-btn pctrl-fs-btn";
 
-  // Centered Watch Party monochrome outline reaction bar (collapses < 920px)
+  // Centered Watch Party monochrome outline reaction bar (collapses < 960px)
   const centerGroup = document.createElement("div");
   centerGroup.className = "pctrl-center";
   centerGroup.hidden = true;
 
   const REACT_DEFS: Array<{ id: number; labelKey: "wp.react1" | "wp.react2" | "wp.react3" | "wp.react4" | "wp.react5" | "wp.react6"; renderIcon: () => string }> = [
-    { id: 1, labelKey: "wp.react1", renderIcon: () => icons.reactLaugh("", 18) },
-    { id: 2, labelKey: "wp.react2", renderIcon: () => icons.reactFire("", 18) },
-    { id: 3, labelKey: "wp.react3", renderIcon: () => icons.reactWow("", 18) },
-    { id: 4, labelKey: "wp.react4", renderIcon: () => icons.reactSad("", 18) },
-    { id: 5, labelKey: "wp.react5", renderIcon: () => icons.reactAngry("", 18) },
-    { id: 6, labelKey: "wp.react6", renderIcon: () => icons.reactPoop("", 18) },
+    { id: 1, labelKey: "wp.react1", renderIcon: () => icons.reactLaugh("", 20) },
+    { id: 2, labelKey: "wp.react2", renderIcon: () => icons.reactFire("", 20) },
+    { id: 3, labelKey: "wp.react3", renderIcon: () => icons.reactWow("", 20) },
+    { id: 4, labelKey: "wp.react4", renderIcon: () => icons.reactSad("", 20) },
+    { id: 5, labelKey: "wp.react5", renderIcon: () => icons.reactAngry("", 20) },
+    { id: 6, labelKey: "wp.react6", renderIcon: () => icons.reactPoop("", 20) },
   ];
 
   const reactBar = document.createElement("div");
@@ -326,7 +329,7 @@ export function createPlayerControls(
   reactToggleBtn.className = "pctrl-react-toggle";
   reactToggleBtn.setAttribute("aria-haspopup", "dialog");
   reactToggleBtn.setAttribute("aria-expanded", "false");
-  reactToggleBtn.innerHTML = icons.reactSmile("", 18);
+  reactToggleBtn.innerHTML = icons.reactSmile("", 20);
 
   const reactMenuEl = document.createElement("div");
   reactMenuEl.className = "pctrl-react-menu";
@@ -377,7 +380,7 @@ export function createPlayerControls(
   let reactResizeObserver: ResizeObserver | null = null;
   const updateReactCompactMode = () => {
     const w = row.clientWidth;
-    bar.classList.toggle("is-react-compact", w > 0 && w < 920);
+    bar.classList.toggle("is-react-compact", w > 0 && w < 960);
   };
   if (typeof ResizeObserver !== "undefined") {
     reactResizeObserver = new ResizeObserver(updateReactCompactMode);
@@ -603,7 +606,7 @@ export function createPlayerControls(
       ? options.getDisplayPlaybackRate()
       : video.playbackRate || 1;
     const guestLocked = Boolean(options.isGuestLocked?.());
-    speedBtn.textContent = `${rate}x`;
+    speedLabel.textContent = `${rate}x`;
     speedBtn.disabled = guestLocked;
     speedBtn.classList.toggle("is-active", Math.abs(rate - 1) >= 0.01);
     speedBtn.setAttribute("aria-label", t("player.speedAria"));

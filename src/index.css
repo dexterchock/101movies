@@ -3351,7 +3351,7 @@ svg {
 
 .pctrl-btn > svg {
   opacity: 0.92;
-  transition: opacity 0.15s ease;
+  transition: opacity 150ms ease, transform 150ms ease;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -3360,14 +3360,24 @@ svg {
     color: #ffffff;
   }
 
-  .pctrl-btn:hover > svg {
+  .pctrl-btn:not(:disabled):hover > svg {
     opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1.12);
+  }
+
+  .pctrl-btn:not(:disabled):hover .pctrl-speed-label {
+    transform: translate3d(0, 0, 0) scale(1.12);
   }
 
   .pctrl-btn.is-active:hover {
     background: #f0f0f0;
     color: #000000;
   }
+}
+
+.pctrl-btn:not(:disabled):active > svg,
+.pctrl-btn:not(:disabled):active .pctrl-speed-label {
+  transform: translate3d(0, 0, 0) scale(0.94);
 }
 
 .pctrl-btn.is-active {
@@ -3416,6 +3426,11 @@ svg {
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.pctrl-speed-label {
+  display: inline-block;
+  transition: transform 150ms ease;
 }
 
 .pctrl-speed-btn.is-active,
@@ -5685,7 +5700,9 @@ svg {
   .wp-trigger-inner,
   .wp-action-btn-inner,
   .pctrl-react-btn > svg,
-  .pctrl-react-toggle > svg {
+  .pctrl-react-toggle > svg,
+  .pctrl-btn > svg,
+  .pctrl-speed-label {
     transform: translate3d(0, 0, 0) scale(1);
     will-change: transform;
     backface-visibility: hidden;
@@ -5701,7 +5718,9 @@ svg {
   .pill-btn:hover .pill-btn-label,
   .pill-btn:focus-visible .pill-btn-label,
   .back-btn:hover .back-btn-inner,
-  .back-btn:focus-visible .back-btn-inner {
+  .back-btn:focus-visible .back-btn-inner,
+  .wp-trigger:hover .wp-trigger-inner,
+  .wp-trigger:focus-visible .wp-trigger-inner {
     transform: translate3d(0, 0, 0) scale(1.1);
   }
 
@@ -5778,8 +5797,6 @@ svg {
   .search-guide-link:focus-visible .search-guide-badge-inner,
   .guide-copy-btn:hover .guide-copy-btn-inner,
   .guide-copy-btn:focus-visible .guide-copy-btn-inner,
-  .wp-trigger:hover .wp-trigger-inner,
-  .wp-trigger:focus-visible .wp-trigger-inner,
   .wp-primary-btn:hover .wp-action-btn-inner,
   .wp-primary-btn:focus-visible .wp-action-btn-inner,
   .wp-secondary-btn:hover .wp-action-btn-inner,
@@ -5917,7 +5934,9 @@ html.no-focus-visible .guide-copy-btn-inner,
 html.no-focus-visible .wp-trigger-inner,
 html.no-focus-visible .wp-action-btn-inner,
 html.no-focus-visible .pctrl-react-btn > svg,
-html.no-focus-visible .pctrl-react-toggle > svg {
+html.no-focus-visible .pctrl-react-toggle > svg,
+html.no-focus-visible .pctrl-btn > svg,
+html.no-focus-visible .pctrl-speed-label {
   will-change: auto !important;
   backface-visibility: visible !important;
   -webkit-backface-visibility: visible !important;
@@ -7037,11 +7056,7 @@ html.ios-standalone .modal-backdrop {
 .pctrl-react-bar {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 2px 6px;
-  border-radius: 9999px;
-  background-color: rgba(18, 18, 18, 0.48);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  gap: 4px;
 }
 
 .pctrl-react-compact-wrap {
@@ -7064,8 +7079,8 @@ html.ios-standalone .modal-backdrop {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  width: 40px;
+  height: 40px;
   padding: 0;
   border: none;
   border-radius: 50%;
@@ -7078,7 +7093,7 @@ html.ios-standalone .modal-backdrop {
 
 .pctrl-react-btn > svg,
 .pctrl-react-toggle > svg {
-  opacity: 0.85;
+  opacity: 0.92;
   transition: opacity 150ms ease, transform 150ms ease;
 }
 
@@ -7095,7 +7110,8 @@ html.ios-standalone .modal-backdrop {
   }
 }
 
-.pctrl-react-btn:active > svg {
+.pctrl-react-btn:active > svg,
+.pctrl-react-toggle:active > svg {
   transform: translate3d(0, 0, 0) scale(0.94);
 }
 

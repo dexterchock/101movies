@@ -350,7 +350,7 @@ svg {
 
   .lang-toggle-btn-label {
     display: inline-block;
-    transition: transform 500ms cubic-bezier(0.25, 1, 0.5, 1);
+    transition: transform 700ms cubic-bezier(0.25, 1, 0.5, 1);
   }
 
   .lang-toggle-btn:focus-visible .lang-toggle-btn-label {
@@ -539,7 +539,7 @@ svg {
 
 .capsule-btn-label {
   display: inline-block;
-  transition: transform 500ms cubic-bezier(0.25, 1, 0.5, 1);
+  transition: transform 700ms cubic-bezier(0.25, 1, 0.5, 1);
 }
 
 @media (hover: hover) {
@@ -900,7 +900,7 @@ svg {
 
 .pill-btn-label {
   display: inline-block;
-  transition: transform 500ms cubic-bezier(0.25, 1, 0.5, 1);
+  transition: transform 700ms cubic-bezier(0.25, 1, 0.5, 1);
 }
 
 @media (hover: hover) {
@@ -3351,7 +3351,7 @@ svg {
 
 .pctrl-btn > svg {
   opacity: 0.92;
-  transition: opacity 150ms ease, transform 150ms ease;
+  transition: opacity 150ms ease, transform 700ms cubic-bezier(0.25, 1, 0.5, 1);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -3362,22 +3362,12 @@ svg {
 
   .pctrl-btn:not(:disabled):hover > svg {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1.12);
-  }
-
-  .pctrl-btn:not(:disabled):hover .pctrl-speed-label {
-    transform: translate3d(0, 0, 0) scale(1.12);
   }
 
   .pctrl-btn.is-active:hover {
     background: #f0f0f0;
     color: #000000;
   }
-}
-
-.pctrl-btn:not(:disabled):active > svg,
-.pctrl-btn:not(:disabled):active .pctrl-speed-label {
-  transform: translate3d(0, 0, 0) scale(0.94);
 }
 
 .pctrl-btn.is-active {
@@ -3430,7 +3420,7 @@ svg {
 
 .pctrl-speed-label {
   display: inline-block;
-  transition: transform 150ms ease;
+  transition: transform 700ms cubic-bezier(0.25, 1, 0.5, 1);
 }
 
 .pctrl-speed-btn.is-active,
@@ -5720,7 +5710,9 @@ svg {
   .back-btn:hover .back-btn-inner,
   .back-btn:focus-visible .back-btn-inner,
   .wp-trigger:hover .wp-trigger-inner,
-  .wp-trigger:focus-visible .wp-trigger-inner {
+  .wp-trigger:focus-visible .wp-trigger-inner,
+  .pctrl-btn:not(:disabled):hover .pctrl-speed-label,
+  .pctrl-btn:not(:disabled):focus-visible .pctrl-speed-label {
     transform: translate3d(0, 0, 0) scale(1.1);
   }
 
@@ -5744,7 +5736,13 @@ svg {
   .episodes-popover-close:hover .popover-icon-inner,
   .episodes-popover-close:focus-visible .popover-icon-inner,
   .sync-modal-close:hover .sync-modal-close-icon,
-  .sync-modal-close:focus-visible .sync-modal-close-icon {
+  .sync-modal-close:focus-visible .sync-modal-close-icon,
+  .pctrl-btn:not(:disabled):hover > svg,
+  .pctrl-btn:not(:disabled):focus-visible > svg,
+  .pctrl-react-btn:hover > svg,
+  .pctrl-react-btn:focus-visible > svg,
+  .pctrl-react-toggle:hover > svg,
+  .pctrl-react-toggle:focus-visible > svg {
     transform: translate3d(0, 0, 0) scale(1.2);
   }
 
@@ -7094,7 +7092,7 @@ html.ios-standalone .modal-backdrop {
 .pctrl-react-btn > svg,
 .pctrl-react-toggle > svg {
   opacity: 0.92;
-  transition: opacity 150ms ease, transform 150ms ease;
+  transition: opacity 150ms ease, transform 700ms cubic-bezier(0.25, 1, 0.5, 1);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -7104,15 +7102,11 @@ html.ios-standalone .modal-backdrop {
   }
 
   .pctrl-react-btn:hover > svg,
-  .pctrl-react-toggle:hover > svg {
+  .pctrl-react-toggle:hover > svg,
+  .pctrl-react-btn:focus-visible > svg,
+  .pctrl-react-toggle:focus-visible > svg {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1.12);
   }
-}
-
-.pctrl-react-btn:active > svg,
-.pctrl-react-toggle:active > svg {
-  transform: translate3d(0, 0, 0) scale(0.94);
 }
 
 .pctrl-react-toggle.is-open {

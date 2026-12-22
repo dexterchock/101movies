@@ -146,7 +146,6 @@
     </g>
 
     <!-- Right: AI + Fullscreen -->
-    <circle cx="352" cy="267" r="13.5" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
     <g transform="translate(343.5 258.5) scale(0.708333)" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
       <rect width="20" height="15" x="2" y="4.5" rx="3"/>
       <path d="M7.2 15.5 9.7 8.5l2.5 7"/>
@@ -154,7 +153,6 @@
       <path d="M15.8 8.5v7"/>
     </g>
 
-    <circle cx="386" cy="267" r="13.5" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
     <g transform="translate(378 259) scale(0.666667)" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M8 3H5a2 2 0 0 0-2 2v3"/>
       <path d="M21 8V5a2 2 0 0 0-2-2h-3"/>

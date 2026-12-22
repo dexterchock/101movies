@@ -118,6 +118,14 @@ This repository contains only the frontend UI, metadata helpers, and player util
 
 For questions, feedback, or general inquiries, reach out at [email@101movies.cc](mailto:email@101movies.cc).
 
+## Support
+
+101Movies is free and open-source. If you'd like to help cover domain and Cloudflare hosting costs, voluntary tips are always appreciated:
+
+* **USDT (TRC-20 / Tron)**: `TGG6LrkjxzW59abKdNn5vvxRJ1o6njz2J2`
+* **ETH / BNB / USDT / USDC (ERC-20, BEP-20, Arbitrum, Base, Polygon)**: `0xAbDc326f5181C6E2F0c9aF8606C7c3233F7e7b83`
+* **BTC (Bitcoin)**: `bc1qwfawnunt8tx09ayg9z2z7xqhnf2g49f6egfa29`
+
 ## License
 
 [AGPL-3.0](LICENSE)

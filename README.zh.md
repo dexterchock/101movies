@@ -118,6 +118,14 @@ npm run dev
 
 有问题或建议欢迎发邮件至 [email@101movies.cc](mailto:email@101movies.cc)。
 
+## 支持项目
+
+101Movies 完全免费且开源。如果这个项目对你有帮助，欢迎自愿打赏以分担域名和 Cloudflare 服务器费用：
+
+* **USDT (TRC-20 / Tron)**：`TGG6LrkjxzW59abKdNn5vvxRJ1o6njz2J2`
+* **ETH / BNB / USDT / USDC (ERC-20 / BEP-20 / Arbitrum / Base / Polygon)**：`0xAbDc326f5181C6E2F0c9aF8606C7c3233F7e7b83`
+* **BTC (Bitcoin)**：`bc1qwfawnunt8tx09ayg9z2z7xqhnf2g49f6egfa29`
+
 ## 开源协议
 
 [AGPL-3.0](LICENSE)

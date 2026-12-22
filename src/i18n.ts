@@ -387,12 +387,12 @@ const MESSAGES = {
     "move.posterSub": "We've moved",
     "move.posterCta": "Switch now",
     "move.cardTitle": "Moved to 101movies.cc",
-    "move.cardSubtitle": "New Domain",
+    "move.cardSubtitle": "Faster · New Domain",
     "move.cardAria": "We moved to 101movies.cc. Open migration options",
     "move.modalTitle": "We've Moved to 101movies.cc",
-    "move.modalSubtitle": "Same site, new home",
+    "move.modalSubtitle": "Faster loading",
     "move.modalDesc":
-      "Bookmark 101movies.cc as our new home. Browser storage doesn't carry across domains, so use 4-digit Sync first if you want to keep your History and Saved list.",
+      "101movies.cc loads faster with edge caching. Bookmark it as our main home — browser storage doesn't carry across domains, so use 4-digit Sync first if you want to keep your History and Saved list.",
     "move.modalSyncTip":
       "Open Sync to get a 4-digit code, then enter it under History or Saved on 101movies.cc.",
     "move.goBtn": "Go to 101movies.cc",
@@ -630,12 +630,12 @@ const MESSAGES = {
     "move.posterSub": "网站已迁移",
     "move.posterCta": "立即前往",
     "move.cardTitle": "已迁移至 101movies.cc",
-    "move.cardSubtitle": "新域名",
+    "move.cardSubtitle": "加载更快 · 新域名",
     "move.cardAria": "网站已迁移至 101movies.cc，点击查看迁移选项",
     "move.modalTitle": "已迁移至 101movies.cc",
-    "move.modalSubtitle": "全新独立域名",
+    "move.modalSubtitle": "主站加载更快",
     "move.modalDesc":
-      "欢迎收藏新域名 101movies.cc。由于浏览器本地记录按域名隔离，如需保留观看历史与收藏列表，请先使用 4 位同步码同步后再前往新站。",
+      "主站 101movies.cc 具备边缘缓存，加载更快。由于浏览器本地记录按域名隔离，如需保留观看历史与收藏列表，请先使用 4 位同步码同步后再前往主站。",
     "move.modalSyncTip":
       "点击下方同步获取 4 位配对码，前往 101movies.cc 的历史或收藏页输入即可迁移。",
     "move.goBtn": "前往 101movies.cc",

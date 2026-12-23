@@ -551,6 +551,11 @@ export function createHlsPlayer(
 
   isContainerFullscreen = getFullscreenElement() === container;
 
+  const syncFullscreenClass = () => {
+    container.classList.toggle("is-fullscreen", isContainerFullscreen);
+  };
+  syncFullscreenClass();
+
   const exitCurrentFullscreen = () => {
     if (document.exitFullscreen) {
       document.exitFullscreen().catch(() => {});
@@ -622,6 +627,7 @@ export function createHlsPlayer(
     if (fsEl) {
       exitingAllFullscreen = true;
       isContainerFullscreen = false;
+      syncFullscreenClass();
       exitCurrentFullscreen();
       controls?.syncState();
       return;
@@ -1445,6 +1451,7 @@ export function createHlsPlayer(
       isContainerFullscreen = false;
       exitCurrentFullscreen();
     }
+    syncFullscreenClass();
     controls?.resetPointerState();
     controls?.syncState();
     controls?.showControls(true);
@@ -1726,6 +1733,7 @@ export function createHlsPlayer(
       isUpscaleMode = false;
       resumeUpscaleAfterPip = false;
       isContainerFullscreen = false;
+      container.classList.remove("is-fullscreen");
       ac.abort();
       controls?.destroy();
       controls = null;

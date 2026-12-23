@@ -2512,6 +2512,7 @@ export function mount(
     const derived = getDerivedState();
     const currentSeasonNum = derived.currentSeasonGroup?.seasonNumber;
     const currentEpLabel = derived.activeEpisodeObj?.name;
+    const currentAudioLang = derived.activeServer?.audioLang;
     if (watchParty.isGuest()) {
       const hs = watchParty.getHostState();
       if (hs?.media?.sourceId && derived.activeServer?.sourceId === hs.media.sourceId) {
@@ -2520,11 +2521,16 @@ export function mount(
     }
     triedServerIndices.add(activeServerIndex);
 
-    for (let offset = 1; offset < sources.length; offset++) {
-      const candidateIdx = (activeServerIndex + offset) % sources.length;
-      if (!triedServerIndices.has(candidateIdx)) {
+    // Prefer servers matching the current audio language (e.g. 粤语 / 国语) before switching languages
+    const langPasses = currentAudioLang ? [true, false] : [false];
+    for (const matchLang of langPasses) {
+      for (let offset = 1; offset < sources.length; offset++) {
+        const candidateIdx = (activeServerIndex + offset) % sources.length;
+        if (triedServerIndices.has(candidateIdx)) continue;
+        const candidate = sources[candidateIdx];
+        if (matchLang && candidate?.audioLang !== currentAudioLang) continue;
         const compat = findCompatibleTargetForServer(
-          sources[candidateIdx],
+          candidate,
           currentSeasonNum,
           currentEpLabel,
           activeSeasonIndex,

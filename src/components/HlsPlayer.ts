@@ -1087,6 +1087,9 @@ export function createHlsPlayer(
       const backupManifestUrl = isNativeHlsCapable
         ? getDistinctBackupManifestUrl()
         : null;
+      // iOS native HLS fallback order (primary proxy -> backup filtered proxy -> direct unfiltered last resort)
+      // runs intentionally even when sources.length > 1: keeps ad-stripping active when Account A hits CDN IP
+      // blocks or transient 5xx while Account B succeeds, reserving unfiltered direct HLS strictly as last resort.
       if (
         isNativeHlsCapable &&
         !triedBackupManifest &&

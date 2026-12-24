@@ -781,6 +781,8 @@ export async function handleVodProxyRequest(
       timeoutMs
     );
 
+    // Retry once on fast (<3.5s) 500/502/503 M3U8 manifest fetches so transient upstream blips don't push
+    // iOS native HLS onto unfiltered direct playback; never retry timeouts so dead CDNs still fail over fast.
     if (
       !upstream.ok &&
       TRANSIENT_MANIFEST_RETRY_STATUSES.has(upstream.status) &&

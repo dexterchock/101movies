@@ -8,11 +8,9 @@ Minimalist movie, TV, and anime site built with vanilla TypeScript and CSS. Zero
 
 ## Player Features
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/ui-player-controls.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/ui-player-controls-light.svg" />
-  <img alt="101Movies Player Controls" src="docs/ui-player-controls.svg" />
-</picture>
+<p>
+  <img src="docs/ui-player-controls.svg" width="100%" alt="101Movies Player Controls" />
+</p>
 
 * **Seek Preview**: Hover or scrub the progress bar to preview frames on desktop
 * **5.1 / 7.1 Surround**: Multichannel surround sound upmixing on desktop

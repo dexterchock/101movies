@@ -8,11 +8,9 @@
 
 ## 播放器功能
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/ui-player-controls.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/ui-player-controls-light.svg" />
-  <img alt="101Movies 播放器控制栏" src="docs/ui-player-controls.svg" />
-</picture>
+<p>
+  <img src="docs/ui-player-controls.svg" width="100%" alt="101Movies 播放器控制栏" />
+</p>
 
 * **进度条预览**：电脑端悬停或拖动进度条预览画面
 * **5.1 / 7.1 环绕声**：电脑端多声道环绕声上混

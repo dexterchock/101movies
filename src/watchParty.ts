@@ -1503,14 +1503,23 @@ class WatchPartyController {
             clearTimeout(this.hostHandoffTimer);
             this.hostHandoffTimer = null;
           }
+          const wasDisconnected = this.hostDisconnected;
+          const prevHostPeerId = this.hostPeerId;
           if (isSupersedingEpoch) {
             this.knownHostEpoch = msgEpoch;
             this.knownHostToken = msg.hostToken || "";
+            if (this.roomCode) {
+              saveStoredSession({
+                roomCode: this.roomCode,
+                role: "guest",
+                hostToken: "",
+                joinedAt: this.joinedAt,
+                hostEpoch: this.knownHostEpoch,
+              });
+            }
           } else if (msg.hostToken && (isFirstHost || isReclaimingHost || beatsCurrentHost)) {
             this.knownHostToken = msg.hostToken;
           }
-          const wasDisconnected = this.hostDisconnected;
-          const prevHostPeerId = this.hostPeerId;
           this.hostPeerId = peerId;
           this.hostDisconnected = false;
           this.connecting = false;
@@ -1529,6 +1538,14 @@ class WatchPartyController {
           this.sendClockQueryToHost();
           if (wasDisconnected) {
             debugLog("Host reclaimed room via hostToken:", peerId);
+          }
+          if (
+            isSupersedingEpoch &&
+            (prevHostPeerId !== null || wasDisconnected) &&
+            prevHostPeerId !== peerId
+          ) {
+            this.setHandoffNotice("switched");
+            this.emit("host-handoff");
           }
           this.emit("host-connected");
         }
@@ -1822,6 +1839,15 @@ class WatchPartyController {
       this.emit("role-change");
     } else {
       this.knownHostEpoch = this.knownHostEpoch + 1;
+      if (this.roomCode) {
+        saveStoredSession({
+          roomCode: this.roomCode,
+          role: "guest",
+          hostToken: "",
+          joinedAt: this.joinedAt,
+          hostEpoch: this.knownHostEpoch,
+        });
+      }
       this.hostPeerId = winner.peerId;
       this.knownHostToken = "";
       this.hostDisconnected = false;

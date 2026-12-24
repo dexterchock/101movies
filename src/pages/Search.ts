@@ -1,4 +1,4 @@
-import { api, appendApiToken } from "../api";
+import { api, appendApiToken, maybeReloadForStaleApiToken } from "../api";
 import { hasPendingBrowseFocus, tryRestoreBrowseFocus } from "../browseFocus";
 import {
   BOOKMARK_PAGE_HOST,
@@ -674,7 +674,13 @@ export function mount(container: HTMLElement): ViewCleanup {
   if (!pulseFetchStarted && typeof window !== "undefined") {
     pulseFetchStarted = true;
     fetch(appendApiToken("/api/stats"), { cache: "default" })
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => {
+        if (!res.ok) {
+          maybeReloadForStaleApiToken(res, "/api/stats");
+          return null;
+        }
+        return res.json();
+      })
       .then((data: { views?: unknown; visitors?: unknown } | null) => {
         const views = Number(data?.views || 0);
         const visitors = Number(data?.visitors || 0);

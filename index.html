@@ -62,7 +62,9 @@
         function kick(u) {
           if (hasFreshCache(u)) return;
           try {
-            ef[u] = window.fetch(withApiToken(u));
+            var req = window.fetch(withApiToken(u));
+            req.catch(function () {});
+            ef[u] = req;
           } catch (e) {}
         }
         function ss(k) {

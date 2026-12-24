@@ -529,6 +529,7 @@ export function mount(
   let attemptedGuestManualPickKey = "";
   let requestedGuestSeasonNum: number | null = null;
   let pendingInitialPaused = false;
+  let pendingSameUrlRestart = false;
   let guestAutoplayBlockedMode: "none" | "unmute" | "sync-unmute" = "none";
   let hostBoundVideoEl: HTMLVideoElement | null = null;
   let detachHostVideoListeners: (() => void) | null = null;
@@ -2258,6 +2259,7 @@ export function mount(
     if (useHostReadyHold) {
       pendingInitialPaused = true;
     }
+    pendingSameUrlRestart = true;
     lastHostPlayTime = seekTime;
     syncStage();
     renderBottomBar();
@@ -3008,6 +3010,8 @@ export function mount(
 
     // Error state after all servers exhausted
     if (playbackError && isPlaying) {
+      pendingInitialPaused = false;
+      pendingSameUrlRestart = false;
       abortDanmakuFetch();
       if (hlsController) {
         hlsController.destroy();
@@ -3089,6 +3093,37 @@ export function mount(
     if (isPlayerMounted && derived.activeStreamUrl) {
       const nextPlayedKey = derived.activeStreamUrl;
       if (hlsController && currentPlayedUrl === nextPlayedKey) {
+        const shouldRestart = pendingSameUrlRestart;
+        pendingSameUrlRestart = false;
+        const initPaused = pendingInitialPaused;
+        pendingInitialPaused = false;
+        if (shouldRestart || initPaused) {
+          const v = hlsController.getVideoElement();
+          if (initPaused) {
+            if (watchParty.isHost() && !v.paused) {
+              suppressNextHostPauseBroadcast = true;
+              try {
+                v.pause();
+              } catch {
+                suppressNextHostPauseBroadcast = false;
+              }
+            } else {
+              try {
+                v.pause();
+              } catch {}
+            }
+          }
+          if (shouldRestart) {
+            if (Number.isFinite(initialSeekTime)) {
+              try {
+                v.currentTime = Math.max(0, initialSeekTime);
+              } catch {}
+            }
+            if (!initPaused && v.paused && !watchParty.isGuest()) {
+              v.play().catch(() => {});
+            }
+          }
+        }
         syncDanmakuForCurrentPlayback();
         return;
       }
@@ -3110,6 +3145,7 @@ export function mount(
 
       const initPaused = pendingInitialPaused;
       pendingInitialPaused = false;
+      pendingSameUrlRestart = false;
       hlsController = createHlsPlayer(videoWrap, {
         src: derived.activeStreamUrl,
         proxyAuth: derived.activeEpisodeObj?.proxyAuth,
@@ -3173,6 +3209,8 @@ export function mount(
     }
 
     // Stopped playing or intro view: destroy active video & buffers immediately
+    pendingInitialPaused = false;
+    pendingSameUrlRestart = false;
     abortDanmakuFetch();
     clearHostVideoListeners();
     if (hlsController) {

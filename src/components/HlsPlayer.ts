@@ -445,7 +445,7 @@ export function createHlsPlayer(
 
   const video = document.createElement("video");
   video.controls = false;
-  video.autoplay = true;
+  video.autoplay = !options.initialPaused;
   video.playsInline = true;
   video.setAttribute("playsinline", "");
   video.setAttribute("webkit-playsinline", "");

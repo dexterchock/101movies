@@ -116,10 +116,16 @@ function isNonH264VideoStreamType(streamType: number): boolean {
   );
 }
 
-function inspectH264AnnexB(
-  data: Uint8Array
-): { sps: Uint8Array | null; hasPps: boolean; hasIdr: boolean } {
+function inspectH264AnnexB(data: Uint8Array): {
+  sps: Uint8Array | null;
+  spsNal: Uint8Array | null;
+  ppsNal: Uint8Array | null;
+  hasPps: boolean;
+  hasIdr: boolean;
+} {
   let sps: Uint8Array | null = null;
+  let spsNal: Uint8Array | null = null;
+  let ppsNal: Uint8Array | null = null;
   let hasPps = false;
   let hasIdr = false;
   const len = data.byteLength;
@@ -161,8 +167,12 @@ function inspectH264AnnexB(
       const nalType = data[nalStart] & 0x1f;
       if (nalType === 7 && !sps && nalEnd - nalStart >= 4) {
         sps = data.subarray(nalStart, nalEnd);
+        spsNal = data.subarray(i, nalEnd);
       } else if (nalType === 8) {
         hasPps = true;
+        if (!ppsNal) {
+          ppsNal = data.subarray(i, nalEnd);
+        }
       } else if (nalType === 5) {
         hasIdr = true;
       }
@@ -170,7 +180,7 @@ function inspectH264AnnexB(
     i = nalEnd;
   }
 
-  return { sps, hasPps, hasIdr };
+  return { sps, spsNal, ppsNal, hasPps, hasIdr };
 }
 
 /**
@@ -196,6 +206,47 @@ export function extractFirstH264IdrFromTs(
   let collecting = false;
   let totalPesLen = 0;
   const pesChunks: Uint8Array[] = [];
+  let cachedSps: Uint8Array | null = null;
+  let cachedSpsNal: Uint8Array | null = null;
+  let cachedPpsNal: Uint8Array | null = null;
+
+  const tryBuildIdrResult = (
+    merged: Uint8Array<ArrayBuffer>
+  ): TsExtractResult | null => {
+    const check = inspectH264AnnexB(merged);
+    if (check.sps && !cachedSps) {
+      cachedSps = toExactArrayBufferBytes(check.sps);
+    }
+    if (check.spsNal && !cachedSpsNal) {
+      cachedSpsNal = toExactArrayBufferBytes(check.spsNal);
+    }
+    if (check.ppsNal && !cachedPpsNal) {
+      cachedPpsNal = toExactArrayBufferBytes(check.ppsNal);
+    }
+    const effSps = check.sps || cachedSps;
+    if (check.hasIdr && effSps && (check.hasPps || cachedPpsNal)) {
+      const codec = `avc1.${hex2Upper(effSps[1])}${hex2Upper(
+        effSps[2]
+      )}${hex2Upper(effSps[3])}`;
+      if (check.sps && check.hasPps) {
+        return { kind: "idr", codec, data: merged };
+      }
+      const parts: Uint8Array[] = [];
+      let total = 0;
+      if (!check.sps && cachedSpsNal) {
+        parts.push(cachedSpsNal);
+        total += cachedSpsNal.byteLength;
+      }
+      if (!check.hasPps && cachedPpsNal) {
+        parts.push(cachedPpsNal);
+        total += cachedPpsNal.byteLength;
+      }
+      parts.push(merged);
+      total += merged.byteLength;
+      return { kind: "idr", codec, data: mergeByteChunks(parts, total) };
+    }
+    return null;
+  };
 
   for (let off = start; off + TS_PACKET_SIZE <= buf.byteLength; off += TS_PACKET_SIZE) {
     if (buf[off] !== TS_SYNC_BYTE) {
@@ -265,13 +316,12 @@ export function extractFirstH264IdrFromTs(
       if (pusi) {
         if (collecting && totalPesLen > 0) {
           const mergedSoFar = mergeByteChunks(pesChunks, totalPesLen);
-          const check = inspectH264AnnexB(mergedSoFar);
-          if (check.sps && check.hasPps && check.hasIdr) {
-            const codec = `avc1.${hex2Upper(check.sps[1])}${hex2Upper(
-              check.sps[2]
-            )}${hex2Upper(check.sps[3])}`;
-            return { kind: "idr", codec, data: mergedSoFar };
+          const idrRes = tryBuildIdrResult(mergedSoFar);
+          if (idrRes) {
+            return idrRes;
           }
+          pesChunks.length = 0;
+          totalPesLen = 0;
           if (videoPesCount >= TS_MAX_VIDEO_PES_SCAN) {
             return { kind: "unsupported" };
           }
@@ -301,12 +351,9 @@ export function extractFirstH264IdrFromTs(
 
   if (isFinal && collecting && totalPesLen > 0) {
     const merged = mergeByteChunks(pesChunks, totalPesLen);
-    const check = inspectH264AnnexB(merged);
-    if (check.sps && check.hasPps && check.hasIdr) {
-      const codec = `avc1.${hex2Upper(check.sps[1])}${hex2Upper(
-        check.sps[2]
-      )}${hex2Upper(check.sps[3])}`;
-      return { kind: "idr", codec, data: merged };
+    const idrRes = tryBuildIdrResult(merged);
+    if (idrRes) {
+      return idrRes;
     }
     return { kind: "unsupported" };
   }

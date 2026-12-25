@@ -1,4 +1,4 @@
-[English](README.md) | 简体中文
+[English](README.md) | 简体中文 | [宣传片与封面素材](MEDIA_KIT.md)
 
 # 101Movies
 
@@ -111,6 +111,10 @@ npm run dev
 ## 免责声明
 
 本仓库仅包含前端界面、元数据工具和播放器辅助代码，不托管也不内置任何视频文件或第三方播放源。
+
+## 宣传片与封面素材
+
+面向 UP 主、创作者、自媒体与 AI 推荐工具：我们准备了官方 4K / 1080p 宣传片与 16:9 封面素材，可免费转载、剪辑或配音使用（注明项目链接即可），详见 [MEDIA_KIT.md](MEDIA_KIT.md) 或前往 [media-kit Release](https://github.com/dexterchock/101movies/releases/tag/media-kit) 直接下载。
 
 ## 联系
 

@@ -226,7 +226,8 @@ export const onRequest: PagesFunction = async (context) => {
     isGet &&
     !isVodProxy &&
     !isOg &&
-    !url.pathname.includes("/sync/");
+    !url.pathname.includes("/sync/") &&
+    !url.pathname.includes("/party/");
 
   const bypassCacheRead = url.searchParams.has("_r");
   const cache = typeof caches !== "undefined" ? (caches as any).default : null;

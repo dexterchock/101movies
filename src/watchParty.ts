@@ -1,3 +1,4 @@
+import { appendApiToken, maybeReloadForStaleApiToken } from "./api";
 import { isDesktopPointerEnvironment } from "./utils";
 
 const VENDOR_SCRIPT_URL = "/vendor/trystero-mqtt-0.27.0.min.js";
@@ -6,7 +7,9 @@ const PASSWORD_PREFIX = "101movies-wp-v1:";
 const SESSION_KEY = "wp_session_v1";
 const DEBUG_SESSION_KEY = "wp_debug_v1";
 const MAX_ROOM_USERS = 8;
-const GUEST_CONNECT_TIMEOUT_MS = 12_000;
+const GUEST_CONNECT_TIMEOUT_MS = 20_000;
+const TURN_FETCH_TIMEOUT_MS = 3_500;
+const MAX_TURN_CACHE_MS = 6 * 60 * 60 * 1000;
 const HEARTBEAT_INTERVAL_MS = 2_500;
 const SEEK_DEBOUNCE_MS = 120;
 const CLOCK_SYNC_INTERVAL_MS = 15_000;
@@ -33,9 +36,9 @@ const RELAY_URLS = [
 ];
 
 const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
+  { urls: "stun:stun.chat.bilibili.com:3478" },
+  { urls: "stun:stun.douyucdn.cn:18000" },
   { urls: "stun:stun.cloudflare.com:3478" },
-  { urls: "stun:stun.qq.com:3478" },
-  { urls: "stun:stun.miwifi.com:3478" },
 ];
 
 export interface TurnServerConfig {
@@ -222,6 +225,88 @@ let vendorLoadPromise: Promise<TrysteroMqttGlobal | null> | null = null;
 
 // Extensible hook for future TURN servers if strict Symmetric NAT / CGNAT users need relay fallback
 let customTurnConfig: TurnServerConfig[] = [];
+let cachedTurnServers: TurnServerConfig[] = [];
+let cachedTurnExpiresAt = 0;
+let turnFetchInflight: Promise<TurnServerConfig[]> | null = null;
+
+function sanitizeTurnServers(raw: unknown): TurnServerConfig[] {
+  if (!Array.isArray(raw)) return [];
+  const out: TurnServerConfig[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const rawUrls = Array.isArray(obj.urls)
+      ? obj.urls
+      : typeof obj.urls === "string"
+      ? [obj.urls]
+      : [];
+    const urls = rawUrls
+      .filter((u): u is string => typeof u === "string")
+      .map((u) => u.trim())
+      .filter((u) => /^turns?:/i.test(u));
+    const username =
+      typeof obj.username === "string" ? obj.username.trim() : "";
+    const credential =
+      typeof obj.credential === "string" ? obj.credential.trim() : "";
+    if (urls.length > 0 && username && credential) {
+      out.push({ urls, username, credential });
+    }
+  }
+  return out;
+}
+
+function fetchWatchPartyTurnServers(): Promise<TurnServerConfig[]> {
+  if (typeof window === "undefined" || typeof fetch !== "function") {
+    return Promise.resolve([]);
+  }
+  if (cachedTurnServers.length > 0 && Date.now() < cachedTurnExpiresAt) {
+    return Promise.resolve(cachedTurnServers);
+  }
+  if (turnFetchInflight) {
+    return turnFetchInflight;
+  }
+
+  const controller =
+    typeof AbortController === "function" ? new AbortController() : null;
+  const timer = controller
+    ? setTimeout(() => {
+        try {
+          controller.abort();
+        } catch {}
+      }, TURN_FETCH_TIMEOUT_MS)
+    : null;
+
+  turnFetchInflight = fetch(
+    appendApiToken("/api/party/ice"),
+    controller ? { signal: controller.signal } : undefined
+  )
+    .then(async (res) => {
+      if (res.status === 403) {
+        maybeReloadForStaleApiToken(res, "/api/party/ice");
+        return [];
+      }
+      if (!res.ok) return [];
+      const data = await res.json().catch(() => null);
+      const servers = sanitizeTurnServers(data?.iceServers);
+      if (servers.length > 0) {
+        const ttlSec =
+          typeof data?.ttl === "number" && Number.isFinite(data.ttl) && data.ttl > 0
+            ? data.ttl
+            : 3600;
+        cachedTurnServers = servers;
+        cachedTurnExpiresAt =
+          Date.now() + Math.min(ttlSec * 500, MAX_TURN_CACHE_MS);
+      }
+      return servers;
+    })
+    .catch(() => [])
+    .finally(() => {
+      if (timer !== null) clearTimeout(timer);
+      turnFetchInflight = null;
+    });
+
+  return turnFetchInflight;
+}
 
 export function setWatchPartyTurnConfig(servers: TurnServerConfig[]): void {
   customTurnConfig = Array.isArray(servers) ? servers.slice() : [];
@@ -1181,7 +1266,10 @@ class WatchPartyController {
     this.hostSeq = 0;
     this.emit("role-change");
 
-    const mod = await loadTrysteroMqtt();
+    const [mod, fetchedTurnServers] = await Promise.all([
+      loadTrysteroMqtt(),
+      fetchWatchPartyTurnServers(),
+    ]);
     if (gen !== this.activeJoinGen) return false;
     if (!mod || typeof mod.joinRoom !== "function") {
       this.leaveRoom("load-failed");
@@ -1206,6 +1294,7 @@ class WatchPartyController {
     const rtcConfig: RTCConfiguration = {
       iceServers: DEFAULT_ICE_SERVERS,
     };
+    const mergedTurnConfig = [...fetchedTurnServers, ...customTurnConfig];
     const joinConfig: Record<string, unknown> = {
       appId: APP_ID,
       password: `${PASSWORD_PREFIX}${code}`,
@@ -1217,8 +1306,19 @@ class WatchPartyController {
       },
       rtcConfig,
     };
-    if (customTurnConfig.length > 0) {
-      joinConfig.turnConfig = customTurnConfig;
+    if (mergedTurnConfig.length > 0) {
+      joinConfig.turnConfig = mergedTurnConfig;
+      const sanitizedUrls: string[] = [];
+      for (const s of mergedTurnConfig) {
+        if (Array.isArray(s.urls)) {
+          for (const u of s.urls) sanitizedUrls.push(u);
+        } else {
+          sanitizedUrls.push(s.urls);
+        }
+      }
+      debugLog("Loaded TURN relays:", mergedTurnConfig.length, sanitizedUrls);
+    } else {
+      debugLog("No TURN relays configured; using STUN-only ICE");
     }
 
     let room: TrysteroRoom;

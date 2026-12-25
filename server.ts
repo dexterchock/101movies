@@ -325,6 +325,64 @@ async function startServer() {
     }
   });
 
+  app.get("/api/party/ice", async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const keyId = String(process.env.CF_TURN_KEY_ID || "").trim();
+    const apiToken = String(process.env.CF_TURN_API_TOKEN || "").trim();
+    if (!keyId || !apiToken) {
+      return res.json({ iceServers: [] });
+    }
+    try {
+      const ttl = 43200;
+      const upstream = await fetch(
+        `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(
+          keyId
+        )}/credentials/generate-ice-servers`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ ttl }),
+          signal: AbortSignal.timeout(5000),
+        }
+      );
+      if (!upstream.ok) {
+        return res.json({ iceServers: [] });
+      }
+      const data: any = await upstream.json().catch(() => null);
+      const raw = Array.isArray(data?.iceServers)
+        ? data.iceServers
+        : data?.iceServers
+        ? [data.iceServers]
+        : [];
+      const iceServers = raw
+        .map((entry: any) => {
+          const rawUrls = Array.isArray(entry?.urls)
+            ? entry.urls
+            : typeof entry?.urls === "string"
+            ? [entry.urls]
+            : [];
+          const urls = rawUrls
+            .filter((u: any) => typeof u === "string")
+            .map((u: string) => u.trim())
+            .filter((u: string) => /^turns?:/i.test(u));
+          const username =
+            typeof entry?.username === "string" ? entry.username.trim() : "";
+          const credential =
+            typeof entry?.credential === "string" ? entry.credential.trim() : "";
+          return urls.length > 0 && username && credential
+            ? { urls, username, credential }
+            : null;
+        })
+        .filter(Boolean);
+      return res.json({ iceServers, ttl });
+    } catch {
+      return res.json({ iceServers: [] });
+    }
+  });
+
   app.get("/api/danmu", async (req, res) => {
     const id = req.query.id ? String(req.query.id).trim() : undefined;
     const type: "movie" | "tv" = req.query.type === "tv" ? "tv" : "movie";

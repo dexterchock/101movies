@@ -12,6 +12,7 @@ import {
   GRID_COLS_CLASS,
   GRID_ROWS_CLASS,
   appendGridPlaceholders,
+  applyBrowsePageWidth,
   attachGridEdgePagination,
   attachHorizontalSwipe,
   attachWheelPagination,
@@ -112,6 +113,7 @@ export function mount(container: HTMLElement): ViewCleanup {
     false,
     (next) => {
       gridState = next;
+      applyBrowsePageWidth(root, next);
       renderStage();
     },
     signal
@@ -120,6 +122,7 @@ export function mount(container: HTMLElement): ViewCleanup {
   // Build static shell
   const root = document.createElement("div");
   root.className = "browse-page";
+  applyBrowsePageWidth(root, gridState);
 
   const topBar = document.createElement("div");
   topBar.className = "top-bar top-bar--single-row";

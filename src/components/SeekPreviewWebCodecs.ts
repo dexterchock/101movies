@@ -533,18 +533,21 @@ export function canvasToPreviewUrl(
 
 async function decodeWithSingleConfig(
   extracted: ExtractedH264Idr,
-  hwAccel: "prefer-hardware" | "no-preference"
+  hwAccel: "prefer-hardware" | "no-preference",
+  signal?: AbortSignal
 ): Promise<any | null> {
+  if (signal?.aborted) return null;
   const VideoDecoderCtor = (window as any).VideoDecoder;
   const EncodedVideoChunkCtor = (window as any).EncodedVideoChunk;
   let capturedFrame: any = null;
   let decodeError: unknown = null;
   let decoder: any = null;
+  let onAbort: (() => void) | null = null;
 
   try {
     decoder = new VideoDecoderCtor({
       output: (frame: any) => {
-        if (!capturedFrame) {
+        if (!capturedFrame && !signal?.aborted) {
           capturedFrame = frame;
         } else {
           try {
@@ -568,8 +571,21 @@ async function decodeWithSingleConfig(
         data: extracted.data,
       })
     );
-    await decoder.flush();
-    if (decodeError) {
+    const flushPromise = decoder.flush();
+    if (signal) {
+      await new Promise<void>((resolve, reject) => {
+        if (signal.aborted) {
+          resolve();
+          return;
+        }
+        onAbort = () => resolve();
+        signal.addEventListener("abort", onAbort, { once: true });
+        flushPromise.then(() => resolve(), reject);
+      });
+    } else {
+      await flushPromise;
+    }
+    if (decodeError || signal?.aborted) {
       if (capturedFrame) {
         try {
           capturedFrame.close();
@@ -588,6 +604,9 @@ async function decodeWithSingleConfig(
     }
     return null;
   } finally {
+    if (signal && onAbort) {
+      signal.removeEventListener("abort", onAbort);
+    }
     if (decoder) {
       try {
         decoder.close();
@@ -609,9 +628,9 @@ export async function decodeIdrToPreviewUrl(
     return { status: "aborted" };
   }
 
-  let frame = await decodeWithSingleConfig(extracted, "prefer-hardware");
+  let frame = await decodeWithSingleConfig(extracted, "prefer-hardware", signal);
   if (!frame && !signal?.aborted) {
-    frame = await decodeWithSingleConfig(extracted, "no-preference");
+    frame = await decodeWithSingleConfig(extracted, "no-preference", signal);
   }
   if (!frame) {
     return signal?.aborted ? { status: "aborted" } : { status: "fallback" };

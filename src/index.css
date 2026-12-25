@@ -1750,7 +1750,7 @@ svg {
   .media-card:hover .media-card-fallback,
   .media-card:focus-visible .media-card-fallback,
   .move-card:hover .move-card-art,
-  .move-card:focus .move-card-art {
+  .move-card:focus-visible .move-card-art {
     transform: translate3d(0, 0, 0) scale(1.05);
   }
 }
@@ -5361,7 +5361,7 @@ svg {
   transition: transform 300ms ease-out;
 }
 
-.move-card:focus .move-card-art {
+.move-card:focus-visible .move-card-art {
   transform: scale(1.05);
 }
 
@@ -6973,12 +6973,69 @@ html.ios-standalone .modal-backdrop {
   text-align: center;
 }
 
+.pctrl-btn:not(:disabled):focus-visible .pctrl-speed-label,
+html.no-focus-visible .pctrl-btn:not(:disabled):focus .pctrl-speed-label {
+  transform: scale(1.1);
+}
+
+.pctrl-btn:not(:disabled):focus-visible > svg,
+html.no-focus-visible .pctrl-btn:not(:disabled):focus > svg {
+  transform: scale(1.2);
+}
+
+.player-error-panel {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.player-error-msg {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.player-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  align-items: center;
+}
+
 .wp-modal-panel {
+  width: 340px;
+  max-width: calc(100vw - 32px);
   width: min(360px, calc(100vw - 32px));
   padding: 20px;
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+@supports not (display: grid) {
+  .wp-modal-panel > * + * {
+    margin-top: 12px;
+  }
+
+  .wp-btn-row > * + * {
+    margin-left: 8px;
+  }
+
+  .player-error-panel > * + * {
+    margin-top: 14px;
+  }
+
+  .player-error-actions > * + * {
+    margin-left: 10px;
+  }
 }
 
 .wp-modal-title {

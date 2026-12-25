@@ -1,4 +1,4 @@
-const DEFAULT_TURN_TTL_SEC = 43_200;
+const DEFAULT_TURN_TTL_SEC = 7_200;
 const TURN_FETCH_TIMEOUT_MS = 5_000;
 
 interface NormalizedTurnServer {
@@ -73,6 +73,8 @@ export const onRequestGet: PagesFunction = async (context) => {
       signal: AbortSignal.timeout(TURN_FETCH_TIMEOUT_MS),
     });
     if (!upstream.ok) {
+      await upstream.body?.cancel().catch(() => {});
+      console.warn(`[party/ice] TURN credential request failed: HTTP ${upstream.status}`);
       return jsonNoStore({ iceServers: [] });
     }
     const payload = (await upstream.json().catch(() => null)) as {

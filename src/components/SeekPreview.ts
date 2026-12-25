@@ -615,6 +615,7 @@ export function createSeekPreview(
   let tripped = false;
   let harvestDisabled = false;
   let harvestInFlight = false;
+  let harvestSeq = 0;
   let successCount = 0;
   let consecutiveFailures = 0;
   let lastImageUrl: string | null = null;
@@ -1128,15 +1129,18 @@ export function createSeekPreview(
       if (harvestCanvas && harvestCtx) {
         harvestInFlight = true;
         const seqAtHarvest = requestSeq;
+        const myHarvestSeq = ++harvestSeq;
         const curFragRef = checkedFragmentsRef;
         void captureVideoFrame(
           mainVideo,
           harvestCanvas,
           harvestCtx,
-          () => destroyed || curFragRef !== checkedFragmentsRef
+          () => destroyed || curFragRef !== checkedFragmentsRef || myHarvestSeq !== harvestSeq
         ).then((res) => {
-          harvestInFlight = false;
-          if (destroyed || curFragRef !== checkedFragmentsRef) {
+          if (myHarvestSeq === harvestSeq) {
+            harvestInFlight = false;
+          }
+          if (destroyed || curFragRef !== checkedFragmentsRef || myHarvestSeq !== harvestSeq) {
             revokePreviewBlobUrl(res.url);
             return;
           }
@@ -1666,9 +1670,11 @@ export function createSeekPreview(
 
     const canvas = captureCanvas;
     const ctx = captureCtx;
+    let timedOut = false;
 
     attemptTimer = setTimeout(() => {
       if (seq === requestSeq && webCodecsAbortCtrl === ctrl) {
+        timedOut = true;
         try {
           ctrl.abort();
         } catch {}
@@ -1772,6 +1778,24 @@ export function createSeekPreview(
       }
 
       if (result.status === "aborted") {
+        if (timedOut) {
+          inFlightKey = "";
+          pendingKey = "";
+          isIdleDecoding = false;
+          if (wasIdleNow) {
+            scheduleIdlePredecode(IDLE_RETRY_DELAY_MS);
+          } else {
+            consecutiveFailures += 1;
+            if (consecutiveFailures >= 3) {
+              tripped = true;
+            }
+            emitState({
+              available: isAvailable(),
+              loading: false,
+              imageUrl: lastImageUrl,
+            });
+          }
+        }
         return;
       }
 
@@ -1987,6 +2011,7 @@ export function createSeekPreview(
     reset() {
       if (destroyed) return;
       isHovering = false;
+      harvestSeq++;
       harvestInFlight = false;
       clearIdleSchedule();
       predecodeQueue.length = 0;

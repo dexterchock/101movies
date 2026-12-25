@@ -255,12 +255,47 @@ function sanitizeTurnServers(raw: unknown): TurnServerConfig[] {
   return out;
 }
 
+const TURN_SESSION_CACHE_KEY = "wp_turn_cache_v1";
+
+function readTurnSessionCache(): TurnServerConfig[] {
+  try {
+    const raw = window.sessionStorage?.getItem(TURN_SESSION_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as { servers?: unknown; expiresAt?: unknown };
+    const expiresAt = typeof parsed?.expiresAt === "number" ? parsed.expiresAt : 0;
+    if (Date.now() >= expiresAt) {
+      window.sessionStorage?.removeItem(TURN_SESSION_CACHE_KEY);
+      return [];
+    }
+    const servers = sanitizeTurnServers(parsed?.servers);
+    if (servers.length > 0) {
+      cachedTurnServers = servers;
+      cachedTurnExpiresAt = expiresAt;
+      return servers;
+    }
+  } catch {}
+  return [];
+}
+
+function writeTurnSessionCache(servers: TurnServerConfig[], expiresAt: number): void {
+  try {
+    window.sessionStorage?.setItem(
+      TURN_SESSION_CACHE_KEY,
+      JSON.stringify({ servers, expiresAt })
+    );
+  } catch {}
+}
+
 function fetchWatchPartyTurnServers(): Promise<TurnServerConfig[]> {
   if (typeof window === "undefined" || typeof fetch !== "function") {
     return Promise.resolve([]);
   }
   if (cachedTurnServers.length > 0 && Date.now() < cachedTurnExpiresAt) {
     return Promise.resolve(cachedTurnServers);
+  }
+  const sessionCached = readTurnSessionCache();
+  if (sessionCached.length > 0) {
+    return Promise.resolve(sessionCached);
   }
   if (turnFetchInflight) {
     return turnFetchInflight;
@@ -295,7 +330,8 @@ function fetchWatchPartyTurnServers(): Promise<TurnServerConfig[]> {
             : 3600;
         cachedTurnServers = servers;
         cachedTurnExpiresAt =
-          Date.now() + Math.min(ttlSec * 500, MAX_TURN_CACHE_MS);
+          Date.now() + Math.min(ttlSec * 750, 5_400_000, MAX_TURN_CACHE_MS);
+        writeTurnSessionCache(servers, cachedTurnExpiresAt);
       }
       return servers;
     })
@@ -807,6 +843,14 @@ class WatchPartyController {
     };
     window.addEventListener("pagehide", onLeavePage);
     window.addEventListener("beforeunload", onLeavePage);
+    window.addEventListener("pageshow", (ev: PageTransitionEvent) => {
+      if (ev.persisted && !this.room && readStoredSession()) {
+        this.resetRoomState();
+        this.role = "idle";
+        this.emit("role-change");
+        this.maybeAutoRejoinFromSession();
+      }
+    });
   }
 
   setNavigator(nav: (path: string, opts?: { replace?: boolean }) => void): void {
@@ -1149,6 +1193,7 @@ class WatchPartyController {
     this.lastHardSeekSeq = -1;
     this.lastAppliedRateSeq = -1;
     this.lastAcceptedHostSeq = -1;
+    this.lastNominalHostRate = 1;
   }
 
   async createRoom(opts?: {
@@ -1938,25 +1983,14 @@ class WatchPartyController {
 
       this.emit("role-change");
     } else {
-      this.knownHostEpoch = this.knownHostEpoch + 1;
-      if (this.roomCode) {
-        saveStoredSession({
-          roomCode: this.roomCode,
-          role: "guest",
-          hostToken: "",
-          joinedAt: this.joinedAt,
-          hostEpoch: this.knownHostEpoch,
-        });
-      }
-      this.hostPeerId = winner.peerId;
-      this.knownHostToken = "";
-      this.hostDisconnected = false;
-      this.connecting = false;
+      // Do not prematurely bump knownHostEpoch or lock hostPeerId before the winner's hello arrives;
+      // just reset clock offset so the incoming hello triggers a fresh clock sync & handoff notice.
+      this.bestRttMs = null;
+      this.bestRttAtMs = 0;
+      this.clockOffsetMs = 0;
       this.lastAcceptedHostSeq = -1;
       this.lastHardSeekSeq = -1;
       this.lastAppliedRateSeq = -1;
-      this.setHandoffNotice("switched");
-      this.emit("host-handoff");
     }
   }
 
@@ -2123,8 +2157,11 @@ class WatchPartyController {
     if (!state.playing || state.buffering) {
       return Math.max(0, state.currentTime);
     }
-    const elapsedSec = Math.max(0, (Date.now() + this.clockOffsetMs - state.sentAt) / 1000);
-    return Math.max(0, state.currentTime + elapsedSec * state.playbackRate);
+    const rawElapsedSec =
+      this.bestRttMs === null
+        ? Math.min(3, Math.max(0, (Date.now() - state.sentAt) / 1000))
+        : Math.max(0, (Date.now() + this.clockOffsetMs - state.sentAt) / 1000);
+    return Math.max(0, state.currentTime + rawElapsedSec * state.playbackRate);
   }
 
   reconcileGuestVideo(
@@ -2163,10 +2200,11 @@ class WatchPartyController {
       }
       this.isNudging = false;
       const targetPaused = clampTime(state.currentTime);
+      const bypassPauseCooldown = Boolean(state.hold) || state.seq !== this.lastHardSeekSeq;
       if (
         !video.seeking &&
         !helpers.isSeekingOrPending?.() &&
-        Date.now() >= this.seekingCooldownUntilMs &&
+        (bypassPauseCooldown || Date.now() >= this.seekingCooldownUntilMs) &&
         video.readyState >= 1 &&
         Math.abs(video.currentTime - targetPaused) > DRIFT_PAUSE_SEEK_SEC
       ) {

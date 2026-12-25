@@ -57,7 +57,12 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  app.use(express.json());
+  app.use(express.json({ limit: "512kb" }));
+
+  app.get("/api/stats", (_req, res) => {
+    res.setHeader("Cache-Control", "public, max-age=60");
+    return res.json({ views: 0, visitors: 0, days: 0 });
+  });
 
   // TMDB Proxy helper delegating to shared Cloudflare/Node logic
   const fetchTmdb = async (
@@ -158,12 +163,29 @@ async function startServer() {
     id: string,
     res: express.Response
   ) => {
+    if (!/^\d+$/.test(id.trim())) {
+      res.setHeader("Cache-Control", "no-store");
+      return res.status(400).json({ error: "Invalid TMDB id" });
+    }
+    if (!TMDB_API_KEY) {
+      res.setHeader("Cache-Control", "no-store");
+      return res.status(503).json({ error: "TMDB API key not configured" });
+    }
     try {
       const data = await fetchTmdbMediaDetails(type, id, TMDB_API_KEY);
-      res.json(data);
+      if (data?.success === false) {
+        res.setHeader("Cache-Control", "no-store");
+        return res.status(404).json({ error: "Not found" });
+      }
+      if (!data?.id) {
+        res.setHeader("Cache-Control", "no-store");
+        return res.status(503).json({ error: "TMDB unavailable" });
+      }
+      return res.json(data);
     } catch (err) {
       console.error(err);
-      res.status(500).json({ error: "Failed to fetch from TMDB" });
+      res.setHeader("Cache-Control", "no-store");
+      return res.status(500).json({ error: "Failed to fetch from TMDB" });
     }
   };
 
@@ -247,7 +269,19 @@ async function startServer() {
           defaultFontFamily: "Poppins",
         },
       });
-      const pngBytes = resvg.render().asPng();
+      let pngBytes: Uint8Array;
+      let rendered: ReturnType<typeof resvg.render> | null = null;
+      try {
+        rendered = resvg.render();
+        pngBytes = rendered.asPng();
+      } finally {
+        try {
+          (rendered as any)?.free?.();
+        } catch {}
+        try {
+          (resvg as any)?.free?.();
+        } catch {}
+      }
 
       res.setHeader("Content-Type", "image/png");
       res.setHeader("Cache-Control", "public, max-age=86400");
@@ -273,9 +307,11 @@ async function startServer() {
       res.setHeader("Cache-Control", "no-store");
       return res.status(result.status).json(result.body);
     } catch (err: any) {
+      console.error("Failed to create sync code:", err);
+      res.setHeader("Cache-Control", "no-store");
       return res
         .status(500)
-        .json({ ok: false, error: err?.message || "Failed to generate pairing code" });
+        .json({ ok: false, error: "Failed to generate pairing code" });
     }
   });
 
@@ -285,9 +321,11 @@ async function startServer() {
       res.setHeader("Cache-Control", "no-store");
       return res.status(result.status).json(result.body);
     } catch (err: any) {
+      console.error("Failed to pair sync code:", err);
+      res.setHeader("Cache-Control", "no-store");
       return res
         .status(500)
-        .json({ ok: false, error: err?.message || "Failed to pair device" });
+        .json({ ok: false, error: "Failed to pair device" });
     }
   });
 
@@ -302,9 +340,11 @@ async function startServer() {
       res.setHeader("Cache-Control", "no-store");
       return res.status(result.status).json(result.body);
     } catch (err: any) {
+      console.error("Failed to load sync state:", err);
+      res.setHeader("Cache-Control", "no-store");
       return res
         .status(500)
-        .json({ ok: false, error: err?.message || "Failed to load sync state" });
+        .json({ ok: false, error: "Failed to load sync state" });
     }
   });
 
@@ -319,9 +359,11 @@ async function startServer() {
       res.setHeader("Cache-Control", "no-store");
       return res.status(result.status).json(result.body);
     } catch (err: any) {
+      console.error("Failed to update sync state:", err);
+      res.setHeader("Cache-Control", "no-store");
       return res
         .status(500)
-        .json({ ok: false, error: err?.message || "Failed to update sync state" });
+        .json({ ok: false, error: "Failed to update sync state" });
     }
   });
 
@@ -333,7 +375,7 @@ async function startServer() {
       return res.json({ iceServers: [] });
     }
     try {
-      const ttl = 43200;
+      const ttl = 7200;
       const upstream = await fetch(
         `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(
           keyId
@@ -349,6 +391,7 @@ async function startServer() {
         }
       );
       if (!upstream.ok) {
+        await upstream.body?.cancel().catch(() => {});
         return res.json({ iceServers: [] });
       }
       const data: any = await upstream.json().catch(() => null);

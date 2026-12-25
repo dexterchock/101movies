@@ -724,7 +724,11 @@ async function fetchJsonWithLocalFallback<T>(
       res = await fetchPrimaryWithTimeout(path, signal, effectivePrimaryTimeout);
     } else {
       const earlyRes = !isLocalhost() ? await consumeEarlyFetch(path, signal) : null;
-      res = earlyRes || (await fetch(appendApiToken(path), { signal }));
+      res =
+        earlyRes ||
+        (signal
+          ? await fetchWithAbortRace(appendApiToken(path), undefined, signal)
+          : await fetch(appendApiToken(path)));
     }
   } catch (err: any) {
     const isTimeoutErr =
@@ -1300,6 +1304,9 @@ export const api = {
     }
 
     const controller = new AbortController();
+    if (signal?.aborted) {
+      return Promise.reject(new DOMException("Aborted", "AbortError"));
+    }
     const promise = fetchJsonWithLocalFallback<MediaDetails>(
       apiPath,
       (d) => Boolean(d && (d.id || d.title || d.name)),
@@ -1317,6 +1324,7 @@ export const api = {
           detailsInflight.delete(key);
         }
       });
+    promise.catch(() => {});
 
     const entry: InflightEntry<MediaDetails> = { promise, controller, refs: 0 };
     detailsInflight.set(key, entry);
@@ -1417,6 +1425,9 @@ export const api = {
     }
 
     const controller = new AbortController();
+    if (signal?.aborted) {
+      return Promise.reject(new DOMException("Aborted", "AbortError"));
+    }
     const promise = fetchJsonWithLocalFallback<VodResolveResponse>(
       apiPath,
       (d) => Array.isArray(d?.sources) && d.sources.length > 0,
@@ -1442,6 +1453,7 @@ export const api = {
           vodResolveInflight.delete(key);
         }
       });
+    promise.catch(() => {});
 
     const entry: InflightEntry<VodResolveResponse> = {
       promise,

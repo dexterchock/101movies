@@ -697,7 +697,7 @@ export function createTsPtsAdDetector(
     clearBoundaryTimer();
     if (destroyed) return;
     if (isDisabled?.()) return;
-    if (trigger === "seek" && isInternalSkip) return;
+    if (isInternalSkip) return;
     if (isInitialSeekPending?.()) return;
     if (video.readyState < 1 || !Number.isFinite(video.currentTime)) return;
 

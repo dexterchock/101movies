@@ -877,6 +877,8 @@ export function createHlsPlayer(
     onSendReaction: options.onSendReaction,
   });
 
+  let initialPausedPending = Boolean(options.initialPaused);
+
   const applyInitialSeekAndPlay = () => {
     if (destroyed) return;
     if (pendingSeek > 0 && !initialSeekApplied) {
@@ -887,7 +889,8 @@ export function createHlsPlayer(
         } catch {}
       }
     }
-    if (options.initialPaused) {
+    if (initialPausedPending) {
+      initialPausedPending = false;
       try {
         video.pause();
       } catch {}
@@ -966,9 +969,16 @@ export function createHlsPlayer(
     { signal }
   );
   video.addEventListener(
+    "play",
+    () => {
+      initialPausedPending = false;
+    },
+    { signal }
+  );
+  video.addEventListener(
     "seeked",
     () => {
-      if (initialSeekApplied && pendingSeek > 0 && video.currentTime > 0) {
+      if (initialSeekApplied && pendingSeek > 0) {
         pendingSeek = 0;
       }
     },
@@ -982,7 +992,9 @@ export function createHlsPlayer(
         if (
           initialSeekApplied &&
           pendingSeek > 0 &&
-          Math.abs(video.currentTime - pendingSeek) <= 5
+          (Math.abs(video.currentTime - pendingSeek) <= 5 ||
+            watchedProgressSec >= 2 ||
+            (video.readyState >= 3 && video.currentTime > pendingSeek + 5))
         ) {
           pendingSeek = 0;
         }
@@ -1286,7 +1298,7 @@ export function createHlsPlayer(
           pendingSeek = video.currentTime || pendingSeek;
           destroyHlsInstance();
           useManifestProxy = true;
-          void startPlayback();
+          void startPlayback(true);
         } else if (
           data.type === Hls.ErrorTypes.NETWORK_ERROR &&
           (data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR ||
@@ -1300,7 +1312,7 @@ export function createHlsPlayer(
           destroyHlsInstance();
           triedBackupProxy = true;
           useBackupProxy = true;
-          void startPlayback();
+          void startPlayback(true);
         } else if (
           playbackEstablished &&
           data.type === Hls.ErrorTypes.NETWORK_ERROR &&
@@ -1529,7 +1541,18 @@ export function createHlsPlayer(
 
       const keyCode = e.keyCode || (e as any).which || 0;
       const guestLocked = Boolean(options.isGuestLocked?.());
-      if (e.code === "Space" || e.code === "MediaPlayPause" || keyCode === 10252) {
+      if (
+        isFullscreenActive &&
+        !inPlayerControls &&
+        (e.code === "Enter" || e.key === "Enter" || keyCode === 13)
+      ) {
+        if (!guestLocked) {
+          e.preventDefault();
+          if (video.paused) video.play().catch(() => {});
+          else video.pause();
+        }
+        controls?.showControls(true);
+      } else if (e.code === "Space" || e.code === "MediaPlayPause" || keyCode === 10252) {
         if (guestLocked) return;
         e.preventDefault();
         if (video.paused) video.play().catch(() => {});
@@ -1701,27 +1724,41 @@ export function createHlsPlayer(
       }
       // Cap simultaneous floating reactions to prevent DOM buildup under rapid bursts
       while (reactLayerEl.childElementCount >= 40) {
-        reactLayerEl.firstElementChild?.remove();
+        const oldest = reactLayerEl.firstElementChild as
+          | (HTMLElement & { __wpCleanup?: () => void })
+          | null;
+        if (oldest?.__wpCleanup) {
+          oldest.__wpCleanup();
+        } else {
+          oldest?.remove();
+        }
       }
-      const el = document.createElement("span");
+      const el = document.createElement("span") as HTMLSpanElement & {
+        __wpCleanup?: () => void;
+      };
       el.className = "wp-react-float";
       el.textContent = emoji;
       const lane = reactNextLane % 6;
       reactNextLane++;
       el.style.top = `${6 + lane * 6.5}%`;
-      const removeEl = () => {
+      let cleaned = false;
+      let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        if (fallbackTimer !== null) {
+          clearTimeout(fallbackTimer);
+          fallbackTimer = null;
+        }
+        signal.removeEventListener("abort", cleanup);
+        el.removeEventListener("animationend", cleanup);
+        el.__wpCleanup = undefined;
         el.remove();
       };
-      el.addEventListener("animationend", removeEl, { once: true });
-      const fallbackTimer = setTimeout(removeEl, 5800);
-      signal.addEventListener(
-        "abort",
-        () => {
-          clearTimeout(fallbackTimer);
-          el.remove();
-        },
-        { once: true }
-      );
+      el.__wpCleanup = cleanup;
+      el.addEventListener("animationend", cleanup, { once: true });
+      fallbackTimer = setTimeout(cleanup, 5800);
+      signal.addEventListener("abort", cleanup, { once: true });
       reactLayerEl.appendChild(el);
     },
     exitFullscreenIfActive() {

@@ -10,8 +10,9 @@ const TS_MAX_VIDEO_PES_SCAN = 3;
 const STREAM_MAX_FETCH_BYTES = 450_072; // 2394 * 188-byte TS packets
 const STREAM_MIN_EXTRACT_BYTES = 16_384;
 
-const PKCS7_PAD_16 = new Uint8Array(new ArrayBuffer(16));
-PKCS7_PAD_16.fill(16);
+const PKCS7_PAD_16 = new Uint8Array([
+  16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+]);
 
 export interface ExtractedH264Idr {
   kind: "idr";

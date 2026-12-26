@@ -8,6 +8,7 @@ const repoRoot = path.resolve(__dirname, "..");
 const APK_URLS = [
   process.env.TV_APK_URL?.trim(),
   "https://github.com/dexterchock/101movies/releases/latest/download/101movies-tv.apk",
+  "https://github.com/dexterchock/101movies/releases/download/tv-v1.0.3/101movies-tv.apk",
   "https://github.com/dexterchock/101movies/releases/download/tv-v1.0.2/101movies-tv.apk",
   "https://github.com/dexterchock/101movies/releases/download/tv-v1.0.1/101movies-tv.apk",
 ].filter((url, idx, arr) => Boolean(url) && arr.indexOf(url) === idx);

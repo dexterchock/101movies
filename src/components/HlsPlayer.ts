@@ -6,7 +6,9 @@ import {
 } from "../api";
 import { onLangChange, t } from "../i18n";
 import { stripM3u8Ads } from "../m3u8Filter";
+import { IS_LEGACY_ES5_ENGINE } from "../polyfills";
 import type { DanmakuTuple } from "../types";
+import { safePlay } from "../utils";
 import {
   createDanmakuOverlay,
   DanmakuOverlayController,
@@ -724,7 +726,7 @@ export function createHlsPlayer(
         } else {
           if (isUpscaleMode) suspendUpscaleForPip();
           if (video.paused && video.readyState >= 1) {
-            video.play().catch(() => {});
+            safePlay(video);
           }
           v.webkitSetPresentationMode("picture-in-picture");
         }
@@ -1207,7 +1209,7 @@ export function createHlsPlayer(
       });
       // NOTE: DO NOT raise buffer limits; capped for low-RAM Smart TVs (Samsung Tizen 4.0) to avoid OOM crashes.
       hls = new Hls({
-        enableWorker: true,
+        enableWorker: !IS_LEGACY_ES5_ENGINE,
         lowLatencyMode: false,
         maxBufferLength: 60,
         maxBufferSize: 60000000,
@@ -1548,20 +1550,20 @@ export function createHlsPlayer(
       ) {
         if (!guestLocked) {
           e.preventDefault();
-          if (video.paused) video.play().catch(() => {});
+          if (video.paused) safePlay(video);
           else video.pause();
         }
         controls?.showControls(true);
       } else if (e.code === "Space" || e.code === "MediaPlayPause" || keyCode === 10252) {
         if (guestLocked) return;
         e.preventDefault();
-        if (video.paused) video.play().catch(() => {});
+        if (video.paused) safePlay(video);
         else video.pause();
         controls?.showControls(true);
       } else if (e.code === "MediaPlay" || keyCode === 415) {
         if (guestLocked) return;
         e.preventDefault();
-        video.play().catch(() => {});
+        safePlay(video);
         controls?.showControls(true);
       } else if (e.code === "MediaPause" || keyCode === 19) {
         if (guestLocked) return;

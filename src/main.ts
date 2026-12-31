@@ -625,6 +625,9 @@ function bootstrap() {
 
   initRouter(mainStage, (pathname) => {
     currentPath = pathname;
+    if (!pathname.startsWith("/player/")) {
+      document.title = "101Movies";
+    }
     browseWp?.closePopover();
     watchParty.onRouteChanged(pathname);
     if (bookmarkModalTimer !== null) {

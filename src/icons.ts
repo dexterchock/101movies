@@ -46,6 +46,8 @@ export const icons = {
     svg(`<path d="m6 9 6 6 6-6"/>`, className, { size }),
   arrowLeft: (className = "", size = 18) =>
     svg(`<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>`, className, { size }),
+  arrowRight: (className = "", size = 18) =>
+    svg(`<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>`, className, { size }),
   bookmark: (className = "", size = 16, filled = false) =>
     svg(
       `<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>`,

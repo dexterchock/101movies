@@ -3954,30 +3954,34 @@ export function mount(
     info.appendChild(infoMain);
 
     if (staticRecsEnabled) {
-      const recStrip = document.createElement("div");
-      recStrip.className = "player-rec-strip";
-      recStrip.hidden = true;
+      const recRail = document.createElement("aside");
+      recRail.className = "player-rec-rail";
+      recRail.hidden = true;
+      recRail.setAttribute("aria-label", t("player.similar"));
 
-      const recHeaderBtn = document.createElement("button");
-      recHeaderBtn.type = "button";
-      recHeaderBtn.className = "player-rec-header";
-      recHeaderBtn.tabIndex = 0;
-      recHeaderBtn.setAttribute("aria-label", t("player.moreLikeThis"));
-      recHeaderBtn.innerHTML = `<span class="player-rec-header-inner"><span>${escapeHtml(
-        t("player.moreLikeThis")
-      )}</span>${icons.chevronRight("player-rec-header-icon")}</span>`;
-      recHeaderBtn.addEventListener("click", openSimilarPage);
+      const recTriggerBtn = document.createElement("button");
+      recTriggerBtn.type = "button";
+      recTriggerBtn.className = "player-rec-trigger";
+      recTriggerBtn.tabIndex = 0;
+      recTriggerBtn.setAttribute("aria-label", t("player.similarAria"));
+      recTriggerBtn.innerHTML = `<span class="player-rec-trigger-inner"><span>${escapeHtml(
+        t("player.similar")
+      )}</span>${icons.arrowRight("player-rec-trigger-icon", 18)}</span>`;
+      recTriggerBtn.addEventListener("mousedown", (e) => e.stopPropagation(), {
+        signal,
+      });
+      recTriggerBtn.addEventListener("click", openSimilarPage, { signal });
 
-      const recRow = document.createElement("div");
-      recRow.className = "player-rec-row";
+      const recList = document.createElement("div");
+      recList.className = "player-rec-list";
 
-      recStrip.append(recHeaderBtn, recRow);
-      info.appendChild(recStrip);
+      recRail.append(recTriggerBtn, recList);
+      stageEl.replaceChildren(hero, info, recRail);
       renderedRecKey = "";
-      syncSimilarUi(info);
+      syncSimilarUi(info, recRail);
+    } else {
+      stageEl.replaceChildren(hero, info);
     }
-
-    stageEl.replaceChildren(hero, info);
   }
 
   function getCurrentSourceTitle(): string {
@@ -4003,12 +4007,16 @@ export function mount(
     navigate(`/similar/${type}/${id}`);
   }
 
-  function syncSimilarUi(infoEl?: Element | null): void {
+  function syncSimilarUi(
+    infoEl?: Element | null,
+    railEl?: HTMLElement | null
+  ): void {
     if (!staticRecsEnabled) return;
     const targetInfo = infoEl || stageEl.querySelector(".player-info");
     if (!targetInfo) return;
 
-    const similarBtn = targetInfo.querySelector<HTMLButtonElement>(".similar-btn");
+    const similarBtn =
+      targetInfo.querySelector<HTMLButtonElement>(".similar-btn");
     if (similarBtn) {
       similarBtn.hidden = similarItems.length === 0;
       similarBtn.setAttribute("aria-label", t("player.similarAria"));
@@ -4018,25 +4026,29 @@ export function mount(
       if (labelSpan) labelSpan.textContent = t("player.similar");
     }
 
-    const recStrip = targetInfo.querySelector<HTMLElement>(".player-rec-strip");
-    if (!recStrip) return;
+    const recRail =
+      railEl || stageEl.querySelector<HTMLElement>(".player-rec-rail");
+    if (!recRail) return;
     if (similarItems.length === 0) {
-      recStrip.hidden = true;
-      recStrip.classList.remove("is-visible");
+      recRail.hidden = true;
+      recRail.classList.remove("is-visible");
       return;
     }
 
-    const recHeader = recStrip.querySelector<HTMLButtonElement>(".player-rec-header");
-    if (recHeader) {
-      recHeader.setAttribute("aria-label", t("player.moreLikeThis"));
-      const span = recHeader.querySelector(".player-rec-header-inner > span");
-      if (span) span.textContent = t("player.moreLikeThis");
+    recRail.setAttribute("aria-label", t("player.similar"));
+    const recTrigger = recRail.querySelector<HTMLButtonElement>(
+      ".player-rec-trigger"
+    );
+    if (recTrigger) {
+      recTrigger.setAttribute("aria-label", t("player.similarAria"));
+      const span = recTrigger.querySelector(".player-rec-trigger-inner > span");
+      if (span) span.textContent = t("player.similar");
     }
 
     const topFour = similarItems.slice(0, 4);
     const nextRecKey = `${getLang()}|${topFour.map((r) => r.id).join(",")}`;
-    const recRow = recStrip.querySelector<HTMLElement>(".player-rec-row");
-    if (recRow && renderedRecKey !== nextRecKey) {
+    const recList = recRail.querySelector<HTMLElement>(".player-rec-list");
+    if (recList && renderedRecKey !== nextRecKey) {
       renderedRecKey = nextRecKey;
       const frag = document.createDocumentFragment();
       const tmdbOrigin = getTmdbImageOrigin();
@@ -4057,26 +4069,34 @@ export function mount(
         card.setAttribute("aria-label", recTitle);
         card.title = recTitle;
 
-        const poster = document.createElement("div");
-        poster.className = "player-rec-poster";
-
         const renderRecFallback = () => {
+          card.classList.remove("is-loading");
           const fb = document.createElement("div");
           fb.className = "player-rec-card-fallback";
           fb.innerHTML =
             recType === "tv"
               ? icons.tv("player-rec-fallback-icon")
               : icons.film("player-rec-fallback-icon");
-          poster.appendChild(fb);
+          card.insertBefore(fb, card.firstChild);
         };
 
         if (rec.poster_path) {
+          card.classList.add("is-loading");
           const img = document.createElement("img");
           img.className = "player-rec-card-img";
+          img.sizes = "160px";
+          img.srcset = `${tmdbOrigin}/t/p/w342${rec.poster_path} 342w, ${tmdbOrigin}/t/p/w500${rec.poster_path} 500w`;
           img.src = `${tmdbOrigin}/t/p/w342${rec.poster_path}`;
           img.alt = recTitle;
           img.decoding = "async";
           img.referrerPolicy = "no-referrer";
+          img.addEventListener(
+            "load",
+            () => {
+              card.classList.remove("is-loading");
+            },
+            { once: true, signal }
+          );
           img.addEventListener(
             "error",
             () => {
@@ -4085,32 +4105,70 @@ export function mount(
             },
             { once: true, signal }
           );
-          poster.appendChild(img);
+          if (img.complete && img.naturalWidth > 0) {
+            card.classList.remove("is-loading");
+          }
+          card.appendChild(img);
         } else {
           renderRecFallback();
         }
 
-        card.appendChild(poster);
+        const scrim = document.createElement("div");
+        scrim.className = "player-rec-card-scrim";
+        scrim.setAttribute("aria-hidden", "true");
+        card.appendChild(scrim);
 
         const label = document.createElement("span");
         label.className = "player-rec-card-title";
         label.textContent = recTitle;
         card.appendChild(label);
 
+        let intentTimer: ReturnType<typeof setTimeout> | null = null;
+        const schedulePrefetch = () => {
+          if (signal.aborted) return;
+          if (intentTimer !== null) clearTimeout(intentTimer);
+          intentTimer = setTimeout(() => {
+            intentTimer = null;
+            if (signal.aborted || !card.isConnected) return;
+            api.prefetchMediaDetails(recType, String(rec.id));
+          }, 450);
+        };
+        const cancelPrefetch = () => {
+          if (intentTimer !== null) {
+            clearTimeout(intentTimer);
+            intentTimer = null;
+          }
+        };
+        card.addEventListener("mouseenter", schedulePrefetch, { signal });
+        card.addEventListener("focus", schedulePrefetch, { signal });
+        card.addEventListener(
+          "pointerdown",
+          (e: PointerEvent) => {
+            if (e.pointerType === "touch" || e.button !== 0) return;
+            cancelPrefetch();
+            api.prefetchMediaIntent(recType, String(rec.id));
+            void preloadHlsLibrary();
+          },
+          { signal }
+        );
+        card.addEventListener("mouseleave", cancelPrefetch, { signal });
+        card.addEventListener("blur", cancelPrefetch, { signal });
+        signal.addEventListener("abort", cancelPrefetch, { once: true });
+
         frag.appendChild(card);
       });
-      recRow.replaceChildren(frag);
+      recList.replaceChildren(frag);
     }
 
-    if (recStrip.hidden) {
-      recStrip.hidden = false;
+    if (recRail.hidden) {
+      recRail.hidden = false;
       window.requestAnimationFrame(() => {
-        if (!signal.aborted && !recStrip.hidden) {
-          recStrip.classList.add("is-visible");
+        if (!signal.aborted && !recRail.hidden) {
+          recRail.classList.add("is-visible");
         }
       });
     } else {
-      recStrip.classList.add("is-visible");
+      recRail.classList.add("is-visible");
     }
   }
 

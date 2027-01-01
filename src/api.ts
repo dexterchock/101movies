@@ -33,9 +33,13 @@ const TMDB_DETAILS_VERSION =
     ? __TMDB_DETAILS_VERSION__
     : "8";
 
-declare const __API_TOKEN__: string | undefined;
-const API_TOKEN =
-  typeof __API_TOKEN__ === "string" ? __API_TOKEN__.trim() : "";
+declare const __API_TOKEN_BYTES__: number[] | undefined;
+const API_TOKEN = Array.isArray(__API_TOKEN_BYTES__)
+  ? __API_TOKEN_BYTES__
+      .map((b, i) => String.fromCharCode(b ^ ((90 + i * 13) & 255)))
+      .join("")
+      .trim()
+  : "";
 const API_TOKEN_RELOAD_KEY = "__app_api_token_reload_ts";
 const API_TOKEN_RELOAD_COOLDOWN_MS = 60_000;
 

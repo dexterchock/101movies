@@ -10,6 +10,12 @@ const API_TOKEN = (
   process.env.VITE_API_TOKEN ||
   ""
 ).trim();
+const API_TOKEN_XOR_BASE = 90;
+const API_TOKEN_XOR_STEP = 13;
+const API_TOKEN_BYTES = Array.from(API_TOKEN).map(
+  (ch, idx) =>
+    ch.charCodeAt(0) ^ ((API_TOKEN_XOR_BASE + idx * API_TOKEN_XOR_STEP) & 255)
+);
 const SITE_DOMAIN =
   (
     process.env.SITE_DOMAIN ||
@@ -72,7 +78,7 @@ function vodApiVersionHtmlPlugin(): Plugin {
       return html
         .replace(/__VOD_API_VERSION__/g, VOD_API_VERSION)
         .replace(/__TMDB_DETAILS_VERSION__/g, TMDB_DETAILS_VERSION)
-        .replace(/"__API_TOKEN__"/g, JSON.stringify(API_TOKEN))
+        .replace(/__API_TOKEN_BYTES__/g, JSON.stringify(API_TOKEN_BYTES))
         .replace(/"__STATIC_DATA_ORIGIN__"/g, JSON.stringify(STATIC_DATA_ORIGIN))
         .replace(/__SITE_DOMAIN__/g, SITE_DOMAIN)
         .replace(/__SITE_ORIGIN__/g, SITE_ORIGIN);
@@ -134,7 +140,7 @@ export default defineConfig(() => {
     define: {
       __VOD_API_VERSION__: JSON.stringify(VOD_API_VERSION),
       __TMDB_DETAILS_VERSION__: JSON.stringify(TMDB_DETAILS_VERSION),
-      __API_TOKEN__: JSON.stringify(API_TOKEN),
+      __API_TOKEN_BYTES__: JSON.stringify(API_TOKEN_BYTES),
       __SITE_DOMAIN__: JSON.stringify(SITE_DOMAIN),
       __SITE_ORIGIN__: JSON.stringify(SITE_ORIGIN),
       __GUIDE_URL__: JSON.stringify(GUIDE_URL),

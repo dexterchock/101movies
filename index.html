@@ -65,10 +65,14 @@
             return false;
           }
         }
-        var apiTk = "__API_TOKEN__";
+        var _pb = __API_TOKEN_BYTES__;
+        var _p = "";
+        for (var _i = 0; _i < _pb.length; _i++) {
+          _p += String.fromCharCode(_pb[_i] ^ ((90 + _i * 13) & 255));
+        }
         function withApiToken(u) {
-          if (!apiTk || !u || u.indexOf("tk=") !== -1) return u;
-          return u + (u.indexOf("?") === -1 ? "?" : "&") + "tk=" + encodeURIComponent(apiTk);
+          if (!_p || !u || u.indexOf("tk=") !== -1) return u;
+          return u + (u.indexOf("?") === -1 ? "?" : "&") + "tk=" + encodeURIComponent(_p);
         }
         function kick(u) {
           if (hasFreshCache(u)) return;

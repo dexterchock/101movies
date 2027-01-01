@@ -1856,8 +1856,6 @@ svg {
   color: #ffffff;
   border: 1px solid rgba(255, 255, 255, 0.28);
   border-radius: 9999px;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   z-index: 20;
   opacity: 0;
   display: flex;
@@ -1930,8 +1928,6 @@ svg {
     background-color: rgba(23, 23, 23, 0.75);
     color: #ffffff;
     border: 1px solid rgba(255, 255, 255, 0.2);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
     font-size: 10px;
     font-weight: 700;
     line-height: 1;
@@ -4296,8 +4292,6 @@ svg {
   background-color: rgba(23, 23, 23, 0.75);
   color: #ffffff;
   border: 1px solid rgba(255, 255, 255, 0.22);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
 }
 
 @media (hover: hover) {
@@ -4469,8 +4463,6 @@ svg {
     border-radius: 9999px;
     background-color: rgba(23, 23, 23, 0.7);
     border: 1px solid rgba(255, 255, 255, 0.16);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
     color: #ffffff;
     font-weight: 500;
     font-size: 14px;

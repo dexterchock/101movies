@@ -131,7 +131,7 @@ function getSpatialCandidates(): HTMLElement[] {
     document;
 
   const nodes = scope.querySelectorAll<HTMLElement>(
-    'a[href], button:not(:disabled):not(.media-card-remove), input:not(:disabled), [tabindex="0"]'
+    'a[href], button:not(:disabled):not(.media-card-remove):not(.media-card-similar), input:not(:disabled), [tabindex="0"]'
   );
   const result: HTMLElement[] = [];
   nodes.forEach((el) => {
@@ -527,7 +527,8 @@ function bootstrap() {
   rootEl.replaceChildren(shell);
 
   function updateBottomNav(animate = true) {
-    const isPlayerPage = currentPath.startsWith("/player/");
+    const isPlayerPage =
+      currentPath.startsWith("/player/") || currentPath.startsWith("/similar/");
     bottomNavWrap.style.display = isPlayerPage ? "none" : "";
     if (isPlayerPage) return;
 
@@ -634,7 +635,9 @@ function bootstrap() {
       clearTimeout(bookmarkModalTimer);
       bookmarkModalTimer = null;
     }
-    if (pathname.startsWith("/player/")) {
+    const isFullScreenRoute =
+      pathname.startsWith("/player/") || pathname.startsWith("/similar/");
+    if (isFullScreenRoute) {
       if (activeBookmarkModal) {
         activeBookmarkModal.destroy();
         activeBookmarkModal = null;
@@ -657,6 +660,7 @@ function bootstrap() {
         bookmarkModalTimer = null;
         if (
           currentPath.startsWith("/player/") ||
+          currentPath.startsWith("/similar/") ||
           activeBookmarkModal ||
           watchParty.isActiveOrInviteOpen() ||
           document.querySelector(".modal-backdrop") ||

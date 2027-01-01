@@ -175,9 +175,33 @@
         if (p === "/" || p === "") {
           var t = (ls("trending_media_type") || ss("trending_media_type")) === "tv" ? "tv" : "movie";
           var cat = normCat(ls("home_category") || ss("home_category") || ss(t === "tv" ? "home_tv_category" : "home_movie_category")) || "all";
-          var r = resolveGenre(t, cat);
-          var q = r && r !== "all" ? "?genre=" + encodeURIComponent(r) + "&v=8" : "?v=8";
-          kick("/api/tmdb/trending/" + t + q);
+          var sdo = "__STATIC_DATA_ORIGIN__";
+          var staticSlugs = {
+            hk: 1,
+            jp: 1,
+            kr: 1,
+            action: 1,
+            scifi: 1,
+            comedy: 1,
+            drama: 1,
+            animation: 1,
+            thriller: 1,
+            crime: 1,
+            mystery: 1,
+            horror: 1,
+            romance: 1
+          };
+          if (sdo && cat && cat !== "all" && staticSlugs[cat]) {
+            var slug = cat === "hk" && isZhLang ? "cn" : cat;
+            var scUrl = sdo + "/charts/" + slug + "-" + t + ".json";
+            try {
+              window.__EARLY_FETCH__[scUrl] = fetch(scUrl, { credentials: "omit" });
+            } catch (e) {}
+          } else {
+            var r = resolveGenre(t, cat);
+            var q = r && r !== "all" ? "?genre=" + encodeURIComponent(r) + "&v=8" : "?v=8";
+            kick("/api/tmdb/trending/" + t + q);
+          }
         } else if (p === "/rankings") {
           var rt = ss("rankings_media_type") === "tv" ? "tv" : "movie";
           var ryRaw = parseInt(ss("rankings_year") || "", 10);

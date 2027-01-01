@@ -506,6 +506,7 @@ export function mount(
   let retryingStream = false;
   let retrySeq = 0;
   let detailsUnavailable = false;
+  let detailsFetchSettled = Boolean(fullDetails);
   const staticRecsEnabled = isStaticDataEnabled();
   const cachedSimilar = staticRecsEnabled
     ? api.getCachedSimilar(type, id)
@@ -3665,7 +3666,11 @@ export function mount(
     // NOTE: Keep /t/p/original on main .player-backdrop (TMDB has no tier between w1280 and original;
     // w1280 softens on 2K/4K/portrait displays). Only the 42px blurred fallback uses w342.
     const hasWideBackdrop = Boolean(details.backdrop_path);
-    const backdropPath = details.backdrop_path || details.poster_path;
+    const allowPosterFallback =
+      Boolean(fullDetails) || detailsFetchSettled || detailsUnavailable;
+    const backdropPath =
+      details.backdrop_path ||
+      (allowPosterFallback ? details.poster_path : null);
     const initialBackdropOrigin = getTmdbImageOrigin();
     const backdropUrl = backdropPath
       ? `${initialBackdropOrigin}/t/p/original${backdropPath}`
@@ -3831,6 +3836,12 @@ export function mount(
         markLoaded();
       }
       hero.appendChild(img);
+    } else if (!allowPosterFallback) {
+      const pulseBg = document.createElement("div");
+      pulseBg.className = "animate-pulse";
+      pulseBg.style.cssText =
+        "position:absolute;top:0;right:0;bottom:0;left:0;background:rgba(255,255,255,0.04);";
+      hero.appendChild(pulseBg);
     }
 
     const fade = document.createElement("div");
@@ -4046,6 +4057,19 @@ export function mount(
         card.setAttribute("aria-label", recTitle);
         card.title = recTitle;
 
+        const poster = document.createElement("div");
+        poster.className = "player-rec-poster";
+
+        const renderRecFallback = () => {
+          const fb = document.createElement("div");
+          fb.className = "player-rec-card-fallback";
+          fb.innerHTML =
+            recType === "tv"
+              ? icons.tv("player-rec-fallback-icon")
+              : icons.film("player-rec-fallback-icon");
+          poster.appendChild(fb);
+        };
+
         if (rec.poster_path) {
           const img = document.createElement("img");
           img.className = "player-rec-card-img";
@@ -4057,16 +4081,16 @@ export function mount(
             "error",
             () => {
               img.remove();
+              renderRecFallback();
             },
             { once: true, signal }
           );
-          card.appendChild(img);
+          poster.appendChild(img);
+        } else {
+          renderRecFallback();
         }
 
-        const grad = document.createElement("div");
-        grad.className = "player-rec-card-grad";
-        grad.setAttribute("aria-hidden", "true");
-        card.appendChild(grad);
+        card.appendChild(poster);
 
         const label = document.createElement("span");
         label.className = "player-rec-card-title";
@@ -5280,12 +5304,13 @@ export function mount(
       .getDetails(type, id, signal)
       .then((data) => {
         if (signal.aborted) return;
+        detailsFetchSettled = true;
         if (!data || !data.id || (data as any).success === false) {
           if (!details) {
             detailsUnavailable = true;
-            syncStage();
-            renderBottomBar();
           }
+          syncStage();
+          renderBottomBar();
           return;
         }
         detailsUnavailable = false;
@@ -5299,11 +5324,12 @@ export function mount(
       })
       .catch(() => {
         if (signal.aborted) return;
+        detailsFetchSettled = true;
         if (!details) {
           detailsUnavailable = true;
-          syncStage();
-          renderBottomBar();
         }
+        syncStage();
+        renderBottomBar();
         if (danmakuDeferTimer !== null) {
           window.clearTimeout(danmakuDeferTimer);
           danmakuDeferTimer = null;

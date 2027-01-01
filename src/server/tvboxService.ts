@@ -3512,17 +3512,19 @@ export function isMediaUnreleased(
 
   if (type === "tv") {
     // TMDB TV "Canceled" = already-aired series not renewed; "In Production" can also have aired episodes.
+    // Do not block aired shows just because vote_count === 0 (common on fresh regional HK/CN/JP dramas).
     if (TV_UNRELEASED_STATUSES.has(status)) return true;
     if (!dateStr || dateStr > todayIso) return true;
     if (typeof data.number_of_episodes === "number" && data.number_of_episodes <= 0) {
       return true;
     }
-    return voteCount === 0;
+    return false;
   }
 
   if (MOVIE_UNRELEASED_STATUSES.has(status)) return true;
   if (dateStr && dateStr > todayIso) return true;
-  return voteCount === 0;
+  if (!dateStr) return voteCount === 0;
+  return false;
 }
 
 export async function getTmdbCandidateMetadata(
@@ -3541,7 +3543,7 @@ export async function getTmdbCandidateMetadata(
     typeof caches !== "undefined" ? (caches as any).default : null;
   const edgeCacheReq =
     tmdbId && edgeCache
-      ? new Request(`https://tmdb-meta.101movies.internal/v9/${type}/${tmdbId}`, {
+      ? new Request(`https://tmdb-meta.101movies.internal/v10/${type}/${tmdbId}`, {
           method: "GET",
         })
       : null;
@@ -3625,7 +3627,7 @@ export async function getTmdbCandidateMetadata(
         isUnreleased = true;
       }
     }
-    if (Number(hintItem.vote_count || 0) === 0) {
+    if (!hintDate && Number(hintItem.vote_count || 0) === 0) {
       isUnreleased = true;
     }
     if (

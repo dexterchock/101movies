@@ -80,7 +80,6 @@ export function createMediaCard(options: MediaCardOptions): HTMLAnchorElement {
   };
 
   if (item.poster_path) {
-    posterBox.classList.add("is-loading");
     const img = document.createElement("img");
     img.alt = title;
     img.decoding = "async";
@@ -111,7 +110,6 @@ export function createMediaCard(options: MediaCardOptions): HTMLAnchorElement {
         if (retriedHttp) {
           markPreferHttpTmdbImages();
         }
-        posterBox.classList.remove("is-loading");
       },
       { signal }
     );
@@ -138,16 +136,12 @@ export function createMediaCard(options: MediaCardOptions): HTMLAnchorElement {
           return;
         }
         clearRetryTimer();
-        posterBox.classList.remove("is-loading");
         img.remove();
         renderFallback();
       },
       { signal }
     );
     signal.addEventListener("abort", clearRetryTimer, { once: true });
-    if (img.complete && img.naturalWidth > 0) {
-      posterBox.classList.remove("is-loading");
-    }
     posterBox.appendChild(img);
   } else {
     renderFallback();

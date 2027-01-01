@@ -36,6 +36,19 @@ export const STATIC_DATA_ORIGIN: string =
     ? __STATIC_DATA_ORIGIN__.trim().replace(/\/+$/, "")
     : "";
 
+const IS_LOCAL_STATIC_DATA_ORIGIN =
+  /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(STATIC_DATA_ORIGIN);
+
 export function isStaticDataEnabled(): boolean {
-  return STATIC_DATA_ORIGIN.length > 0;
+  if (STATIC_DATA_ORIGIN.length === 0) return false;
+  if (typeof window === "undefined") return true;
+  if (IS_LOCAL_STATIC_DATA_ORIGIN) return true;
+  try {
+    const origin =
+      window.location.origin ||
+      `${window.location.protocol}//${window.location.host}`;
+    return origin === SITE_ORIGIN;
+  } catch {
+    return false;
+  }
 }

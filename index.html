@@ -176,6 +176,16 @@
           var t = (ls("trending_media_type") || ss("trending_media_type")) === "tv" ? "tv" : "movie";
           var cat = normCat(ls("home_category") || ss("home_category") || ss(t === "tv" ? "home_tv_category" : "home_movie_category")) || "all";
           var sdo = "__STATIC_DATA_ORIGIN__";
+          var siteOrigin = "__SITE_ORIGIN__";
+          var pageOrigin = "";
+          try {
+            pageOrigin = window.location.origin || (window.location.protocol + "//" + window.location.host);
+          } catch (e) {}
+          var sdoAllowed = Boolean(
+            sdo &&
+              (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(sdo) ||
+                pageOrigin === siteOrigin)
+          );
           var staticSlugs = {
             hk: 1,
             jp: 1,
@@ -191,7 +201,7 @@
             horror: 1,
             romance: 1
           };
-          if (sdo && cat && cat !== "all" && staticSlugs[cat]) {
+          if (sdoAllowed && cat && cat !== "all" && staticSlugs[cat]) {
             var slug = cat === "hk" && isZhLang ? "cn" : cat;
             var scUrl = sdo + "/charts/" + slug + "-" + t + ".json";
             try {

@@ -4015,16 +4015,17 @@ svg {
 .similar-top-bar {
   position: relative;
   justify-content: flex-end;
-  padding-left: 116px;
-  padding-right: 116px;
+  min-height: 50px;
 }
 
 .similar-header-title {
   margin: 0;
   position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  max-width: calc(100% - 216px);
+  left: 106px;
+  right: 106px;
+  bottom: 0;
+  height: 38px;
+  line-height: 38px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4032,7 +4033,6 @@ svg {
   color: #ffffff;
   font-size: 16px;
   font-weight: 600;
-  line-height: 1.25;
   letter-spacing: -0.015em;
   pointer-events: none;
 }
@@ -4044,13 +4044,9 @@ svg {
 }
 
 @media (min-width: 640px) {
-  .similar-top-bar {
-    padding-left: 136px;
-    padding-right: 136px;
-  }
-
   .similar-header-title {
-    max-width: calc(100% - 260px);
+    left: 132px;
+    right: 132px;
     font-size: 18px;
   }
 }

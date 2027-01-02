@@ -51,9 +51,9 @@ let tokenReloadAttemptedInMem = false;
 
 export function parseProxyAuthExp(proxyAuth?: string): number {
   if (typeof proxyAuth !== "string") return 0;
-  const dotIdx = proxyAuth.indexOf(".");
-  if (dotIdx <= 0) return 0;
-  const exp = Number(proxyAuth.slice(0, dotIdx));
+  const match = proxyAuth.match(/(?:^|&)exp=(\d+)(?:&|$)/);
+  if (!match) return 0;
+  const exp = Number(match[1]);
   return Number.isInteger(exp) && exp > 0 ? exp : 0;
 }
 
@@ -496,11 +496,10 @@ export function hasFreshVodProxyAuth(
     }
   }
   if (!sampleAuth) return true;
-  const match = sampleAuth.match(/\bexp=(\d+)/);
-  if (!match) return false;
-  const exp = Number(match[1]);
+  const exp = parseProxyAuthExp(sampleAuth);
+  if (exp <= 0) return false;
   const nowSec = Math.floor(Date.now() / 1000);
-  return Number.isFinite(exp) && exp - nowSec >= minRemainingSec;
+  return exp - nowSec >= minRemainingSec;
 }
 
 export function getBackupVodProxyUrl(

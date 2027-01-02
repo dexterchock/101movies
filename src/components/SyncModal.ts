@@ -315,8 +315,8 @@ export function openSyncModal(onClose: () => void): SyncModalController {
     updateCountdownAndCode();
   }
 
-  async function fetchFreshCode(forceFresh = false) {
-    if (signal.aborted) return;
+  async function fetchFreshCode(forceFresh = false): Promise<boolean> {
+    if (signal.aborted) return false;
     if (forceFresh) {
       clearCachedActiveSyncCode();
     }
@@ -333,7 +333,7 @@ export function openSyncModal(onClose: () => void): SyncModalController {
 
     try {
       const res = await requestSyncCode(reqAc.signal, { forceFresh });
-      if (signal.aborted || reqAc.signal.aborted || reqSeq !== codeReqSeq) return;
+      if (signal.aborted || reqAc.signal.aborted || reqSeq !== codeReqSeq) return false;
       code = res.code;
       pendingGroupId = res.groupId;
       expiresAt = res.expiresAt;
@@ -341,13 +341,14 @@ export function openSyncModal(onClose: () => void): SyncModalController {
       codeExpired = false;
       codeError = "";
       renderMode();
+      return true;
     } catch (err: any) {
       if (
         signal.aborted ||
         reqAc.signal.aborted ||
         err?.name === "AbortError"
       ) {
-        return;
+        return false;
       }
       loadingCode = false;
       const rawMsg = typeof err?.message === "string" ? err.message.trim() : "";
@@ -357,6 +358,7 @@ export function openSyncModal(onClose: () => void): SyncModalController {
         codeError = rawMsg || t("sync.errFetch");
       }
       updateCountdownAndCode();
+      return false;
     } finally {
       if (codeFetchAc === reqAc) {
         codeFetchAc = null;
@@ -525,9 +527,19 @@ export function openSyncModal(onClose: () => void): SyncModalController {
     }
     if (remainingMs <= 0) {
       clearCachedActiveSyncCode();
-      if (!isSyncPaused() && Date.now() >= nextAutoRenewAt && autoRenewCount < MAX_AUTO_RENEWALS) {
-        autoRenewCount++;
-        void fetchFreshCode(true);
+      if (
+        document.visibilityState !== "hidden" &&
+        !isSyncPaused() &&
+        Date.now() >= nextAutoRenewAt &&
+        autoRenewCount < MAX_AUTO_RENEWALS
+      ) {
+        nextAutoRenewAt = Date.now() + 15_000;
+        void fetchFreshCode(true).then((ok) => {
+          if (ok && !signal.aborted) {
+            autoRenewCount++;
+            nextAutoRenewAt = 0;
+          }
+        });
       } else {
         codeExpired = true;
         updateCountdownAndCode();

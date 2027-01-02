@@ -2004,9 +2004,11 @@ class WatchPartyController {
       }
       if (this.hostPeerId !== peerId) {
         // Buffer latest wp-state if it arrived ahead of wp-hello across DataChannels during handoff
-        if (this.hostPeerId === null || this.hostDisconnected) {
-          this.pendingStateByPeer.set(peerId, msg);
+        if (this.pendingStateByPeer.size >= 8 && !this.pendingStateByPeer.has(peerId)) {
+          const oldest = this.pendingStateByPeer.keys().next().value;
+          if (oldest !== undefined) this.pendingStateByPeer.delete(oldest);
         }
+        this.pendingStateByPeer.set(peerId, msg);
         return;
       }
       if (msg.seq < this.lastAcceptedHostSeq && msg.reason !== "snapshot") {

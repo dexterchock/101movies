@@ -1122,7 +1122,7 @@ export async function handleUpdateSyncState(
         incomingSaved !== undefined
           ? body.savedMode === "replace"
             ? incomingSaved
-            : mergeSavedItems(baseSaved, incomingSaved)
+            : mergeSavedItems(incomingSaved, baseSaved)
           : baseSaved;
       nextHistory = reMergedHistory;
       nextSaved = reMergedSaved;

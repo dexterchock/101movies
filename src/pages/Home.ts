@@ -322,7 +322,10 @@ export function mount(container: HTMLElement): ViewCleanup {
     const hasError = mediaType === "movie" ? errorMovies : errorTV;
     const includeMoveCard = hasLeadingMoveCard();
     const itemsPerPage = gridState.colsPerRow * gridState.rowsPerPage;
-    const totalCount = activeItems.length + (includeMoveCard ? 1 : 0);
+    const totalCount =
+      activeItems.length > 0
+        ? activeItems.length + (includeMoveCard ? 1 : 0)
+        : 0;
     const totalPages = Math.ceil(totalCount / itemsPerPage);
 
     if (!loading && page >= totalPages && totalPages > 0) {
@@ -330,8 +333,8 @@ export function mount(container: HTMLElement): ViewCleanup {
       persistPage(page);
     }
 
-    prevBtn.disabled = loading || page <= 0;
-    nextBtn.disabled = loading || page >= totalPages - 1;
+    prevBtn.disabled = loading || totalPages === 0 || page <= 0;
+    nextBtn.disabled = loading || totalPages === 0 || page >= totalPages - 1;
 
     applyBrowseGridLayout(grid, gridState);
 

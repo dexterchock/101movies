@@ -122,6 +122,7 @@ export function createSurroundUpmixer(
   let workletReadyAt = 0;
   let isRefreshingSink = false;
   let sinkRefreshExhausted = false;
+  let sinkStuckOnNone = false;
   let graphPromise: Promise<boolean> | null = null;
   let bypassTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -333,6 +334,22 @@ export function createSurroundUpmixer(
         : ctx.currentTime + getWarmupDurationSec(ctx);
   };
 
+  const restoreDefaultSinkIfStuck = async (): Promise<boolean> => {
+    if (!ctx || !sinkStuckOnNone) return true;
+    const sinkable = ctx as SinkIdCapableAudioContext;
+    if (typeof sinkable.setSinkId !== "function") {
+      sinkStuckOnNone = false;
+      return true;
+    }
+    try {
+      await sinkable.setSinkId("");
+      sinkStuckOnNone = false;
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const tryRefreshStaleSink = async (
     audioCtx: AudioContext,
     requiredChannels: number
@@ -345,11 +362,26 @@ export function createSurroundUpmixer(
     isRefreshingSink = true;
     try {
       await sinkable.setSinkId({ type: "none" });
+      sinkStuckOnNone = true;
       await sinkable.setSinkId("");
+      sinkStuckOnNone = false;
     } catch {
-      try {
-        await sinkable.setSinkId("");
-      } catch {}
+      if (sinkStuckOnNone) {
+        try {
+          await sinkable.setSinkId("");
+          sinkStuckOnNone = false;
+        } catch {
+          await new Promise<void>((r) => setTimeout(r, 150));
+          try {
+            await sinkable.setSinkId("");
+            sinkStuckOnNone = false;
+          } catch {}
+        }
+      }
+      if (sinkStuckOnNone) {
+        sinkRefreshExhausted = true;
+        return false;
+      }
       sinkRefreshExhausted = true;
       return false;
     } finally {
@@ -401,7 +433,7 @@ export function createSurroundUpmixer(
           // Load the AudioWorklet module before binding <video> to createMediaElementSource,
           // because HTMLMediaElement can only ever be bound to one AudioContext.
           await audioCtx.audioWorklet.addModule(WORKLET_URL);
-          if (destroyed || targetChannels < 6) {
+          if (destroyed || !desiredEnabled || targetChannels < 6) {
             audioCtx.close().catch(() => {});
             pendingCtx = null;
             return false;
@@ -457,7 +489,7 @@ export function createSurroundUpmixer(
           ) {
             const recovered = await tryRefreshStaleSink(ctx, targetChannels);
             if (destroyed) return false;
-            if (!recovered && (ctx.destination?.maxChannelCount || 0) < 6) {
+            if (sinkStuckOnNone || (!recovered && (ctx.destination?.maxChannelCount || 0) < 6)) {
               configureDiscreteDestination(ctx, 0);
               teardownWorkletBranch();
               updateDryChannelRouting();
@@ -577,6 +609,9 @@ export function createSurroundUpmixer(
 
   const handleAudioDeviceChange = () => {
     if (destroyed || isRefreshingSink) return;
+    if (sinkStuckOnNone) {
+      void restoreDefaultSinkIfStuck();
+    }
     sinkRefreshExhausted = false;
     const nextCh = probeDesktopSurroundChannels();
     const ctxNeedsRepair = Boolean(
@@ -607,7 +642,11 @@ export function createSurroundUpmixer(
   };
 
   const resumeIfNeeded = () => {
-    if (!destroyed && ctx && ctx.state === "suspended") {
+    if (destroyed || !ctx) return;
+    if (sinkStuckOnNone) {
+      void restoreDefaultSinkIfStuck();
+    }
+    if (ctx.state === "suspended") {
       ctx.resume().catch(() => {});
     }
   };

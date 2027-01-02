@@ -446,7 +446,7 @@ public class MainActivity extends Activity {
                         && "GET".equalsIgnoreCase(request.getMethod())) {
                     Uri uri = request.getUrl();
                     if (uri != null && "https".equalsIgnoreCase(uri.getScheme()) && (!isAllowedInAppUri(uri) || isPagesDevHost(uri))) {
-                        WebResourceResponse intercepted = fetchWithLegacyTrust(uri.toString(), request.getRequestHeaders());
+                        WebResourceResponse intercepted = fetchWithLegacyTrust(uri.toString(), request.getRequestHeaders(), isPagesDevHost(uri));
                         if (intercepted != null) {
                             return intercepted;
                         }
@@ -1156,10 +1156,11 @@ public class MainActivity extends Activity {
         return null;
     }
 
-    private WebResourceResponse fetchWithLegacyTrust(String initialUrl, Map<String, String> reqHeaders) {
+    private WebResourceResponse fetchWithLegacyTrust(String initialUrl, Map<String, String> reqHeaders, boolean allowAuthHeader) {
         HttpURLConnection conn = null;
         try {
             URL currentUrl = new URL(initialUrl);
+            final String initialHost = currentUrl.getHost();
             int statusCode = -1;
             for (int hop = 0; hop <= 5; hop++) {
                 HttpURLConnection nextConn = (HttpURLConnection) currentUrl.openConnection();
@@ -1176,7 +1177,11 @@ public class MainActivity extends Activity {
                         String key = entry.getKey();
                         String val = entry.getValue();
                         if (key == null || val == null) continue;
-                        if (isSafeForwardedHeader(key)) {
+                        boolean forwardAuth = allowAuthHeader
+                                && "authorization".equalsIgnoreCase(key)
+                                && initialHost != null
+                                && initialHost.equalsIgnoreCase(currentUrl.getHost());
+                        if (isSafeForwardedHeader(key) || forwardAuth) {
                             nextConn.setRequestProperty(key, val);
                         }
                     }

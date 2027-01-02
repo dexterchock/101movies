@@ -253,7 +253,8 @@ export function mount(container: HTMLElement): ViewCleanup {
   const goNext = () => {
     if (loading) return;
     const itemsPerPage = gridState.colsPerRow * gridState.rowsPerPage;
-    const totalCount = items.length + (showMoveCard ? 1 : 0);
+    const totalCount =
+      items.length > 0 ? items.length + (showMoveCard ? 1 : 0) : 0;
     const totalPages = Math.ceil(totalCount / itemsPerPage);
     if (page < totalPages - 1) setPage(page + 1);
   };
@@ -278,7 +279,8 @@ export function mount(container: HTMLElement): ViewCleanup {
     }
 
     const itemsPerPage = gridState.colsPerRow * gridState.rowsPerPage;
-    const totalCount = items.length + (showMoveCard ? 1 : 0);
+    const totalCount =
+      items.length > 0 ? items.length + (showMoveCard ? 1 : 0) : 0;
     const totalPages = Math.ceil(totalCount / itemsPerPage);
     if (!loading && page >= totalPages && totalPages > 0) {
       savePage(Math.max(0, totalPages - 1));

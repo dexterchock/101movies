@@ -420,8 +420,8 @@ export function mount(container: HTMLElement): ViewCleanup {
       saveSearchPage(cachedSearchQuery || query, page);
     }
 
-    prevBtn.disabled = loading || page <= 0;
-    nextBtn.disabled = loading || page >= totalPages - 1;
+    prevBtn.disabled = loading || totalPages === 0 || page <= 0;
+    nextBtn.disabled = loading || totalPages === 0 || page >= totalPages - 1;
 
     if (loading) {
       const grid = document.createElement("div");

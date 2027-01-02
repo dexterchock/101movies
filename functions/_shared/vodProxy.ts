@@ -1062,7 +1062,7 @@ export async function handleVodProxyRequest(
       if (!buf) {
         return new Response("Playlist too large", {
           status: 413,
-          headers: corsHeaders,
+          headers: { ...corsHeaders, ...PROXY_ERROR_NO_STORE_HEADERS },
         });
       }
       const decoded = new TextDecoder("utf-8", {

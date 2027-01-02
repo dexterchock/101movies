@@ -302,6 +302,7 @@ function attachSpatialNavigation() {
         (isRange ||
           active.classList.contains("sync-code-input") ||
           active.classList.contains("wp-code-input") ||
+          active.classList.contains("pctrl-skip-input") ||
           active.id === "manual-search-input");
       if (isRange && (dir === "left" || dir === "right")) {
         return;

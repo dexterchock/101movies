@@ -1,3 +1,4 @@
+import { safeLocalStorageSet } from "./api";
 import type { MediaItem } from "./types";
 import { icons } from "./icons";
 import { pushSyncState } from "./sync";
@@ -216,13 +217,20 @@ export function toggleWatchLater(item: MediaItem): boolean {
     updated = [cleanEntry, ...current].slice(0, 60);
   }
 
-  try {
-    if (updated.length > 0) {
-      localStorage.setItem(WATCH_LATER_KEY, JSON.stringify(updated));
-    } else {
+  let wrote = false;
+  if (updated.length > 0) {
+    wrote = safeLocalStorageSet(WATCH_LATER_KEY, JSON.stringify(updated));
+  } else {
+    try {
       localStorage.removeItem(WATCH_LATER_KEY);
+      wrote = true;
+    } catch {
+      wrote = false;
     }
-  } catch {}
+  }
+  if (!wrote) {
+    return exists;
+  }
 
   void pushSyncState({ saved: updated, savedMode: exists ? "replace" : "merge" });
 

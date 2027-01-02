@@ -1427,11 +1427,22 @@ export function createSeekPreview(
     forceFull = false,
     isIdle = false
   ) => {
-    if (destroyed || tripped || !isAvailable()) return;
+    if (destroyed || tripped || !isAvailable()) {
+      if (!isIdle && pendingKey === key) pendingKey = "";
+      if (!isIdle) {
+        emitState({
+          available: isAvailable(),
+          loading: false,
+          imageUrl: lastImageUrl,
+        });
+      }
+      return;
+    }
     if ((forceFull || !ramCache.has(frag.url)) && mainVideo.readyState < 3) {
       if (isIdle) {
         scheduleIdlePredecode(IDLE_RETRY_DELAY_MS);
       } else {
+        if (pendingKey === key) pendingKey = "";
         emitState({
           available: true,
           loading: false,
@@ -1447,6 +1458,14 @@ export function createSeekPreview(
       !captureCanvas ||
       !captureCtx
     ) {
+      if (!isIdle) {
+        if (pendingKey === key) pendingKey = "";
+        emitState({
+          available: isAvailable(),
+          loading: false,
+          imageUrl: lastImageUrl,
+        });
+      }
       return;
     }
 
@@ -1699,10 +1718,21 @@ export function createSeekPreview(
     forceFull = false,
     isIdle = false
   ) => {
-    if (destroyed || tripped || !isAvailable()) return;
+    if (destroyed || tripped || !isAvailable()) {
+      if (!isIdle && pendingKey === key) pendingKey = "";
+      if (!isIdle) {
+        emitState({
+          available: isAvailable(),
+          loading: false,
+          imageUrl: lastImageUrl,
+        });
+      }
+      return;
+    }
     const ramEntry = forceFull ? null : ramCache.get(frag.url) || null;
     if (!ramEntry && mainVideo.readyState < 3) {
       if (!isIdle) {
+        if (pendingKey === key) pendingKey = "";
         emitState({
           available: true,
           loading: false,
@@ -2020,7 +2050,18 @@ export function createSeekPreview(
       isHovering = true;
       clearIdleSchedule();
       const frag = findFragmentAtTime(timeSec);
-      if (!frag) return;
+      if (!frag) {
+        if (!isIdleDecoding && (inFlightKey || debounceTimer !== null || pendingKey)) {
+          abortInFlight();
+          pendingKey = "";
+          emitState({
+            available: true,
+            loading: false,
+            imageUrl: lastImageUrl,
+          });
+        }
+        return;
+      }
       const key = getFragmentKey(frag);
 
       const cached = cache.get(key);
@@ -2053,8 +2094,8 @@ export function createSeekPreview(
       if (!isRamHit && mainVideo.readyState < 3) {
         if (isIdleDecoding) {
           requeueInFlightIdleItem();
-          abortInFlight();
         }
+        abortInFlight();
         if (debounceTimer !== null) {
           clearTimeout(debounceTimer);
           debounceTimer = null;

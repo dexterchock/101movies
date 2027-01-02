@@ -228,6 +228,7 @@ export function createVideoUpscaler(
   let engine: UpscaleEngine | null = null;
   let gpuDevice: any = null;
   let webglCtx: WebGL2RenderingContext | null = null;
+  let webglLostCleanup: (() => void) | null = null;
   let backend: "webgpu" | "webgl" | null = null;
   let sessionKind: SessionKind | null = null;
   let postMode: PostProcessMode | null = null;
@@ -306,18 +307,25 @@ export function createVideoUpscaler(
     const activeScratchCanvas = scratchCanvas;
     const activeGpu = gpuDevice;
     const activeWebglCtx = webglCtx;
+    const activeWebglLostCleanup = webglLostCleanup;
     const activeCanvas = canvas;
     engine = null;
     hdrPost = null;
     scratchCanvas = null;
     gpuDevice = null;
     webglCtx = null;
+    webglLostCleanup = null;
     canvas = null;
     backend = null;
     sessionKind = null;
     postMode = null;
 
     const finalize = () => {
+      if (activeWebglLostCleanup) {
+        try {
+          activeWebglLostCleanup();
+        } catch {}
+      }
       if (activeEngine) {
         try {
           (activeEngine as any).context?.context?.unconfigure?.();
@@ -501,17 +509,53 @@ export function createVideoUpscaler(
         renderPromise = Promise.reject(err);
       }
     } else if (currentEngine) {
-      try {
-        renderPromise = currentEngine.render(video).then(() => {
-          if (!destroyed && enabled && seq === sessionSeq && currentCanvas.isConnected) {
-            if (!currentCanvas.classList.contains("is-ready")) {
-              currentCanvas.classList.add("is-ready");
+      if (backend === "webgl" && (!webglCtx || webglCtx.isContextLost())) {
+        isRendering = false;
+        handleFatalSessionError(seq);
+        return;
+      }
+      if (backend === "webgl" && typeof createImageBitmap === "function") {
+        let ownedBmp: ImageBitmap | null = null;
+        try {
+          renderPromise = createImageBitmap(video)
+            .then((bmp) => {
+              ownedBmp = bmp;
+              if (destroyed || !enabled || seq !== sessionSeq || !currentCanvas.isConnected) {
+                return;
+              }
+              return currentEngine.render(bmp).then(() => {
+                if (!destroyed && enabled && seq === sessionSeq && currentCanvas.isConnected) {
+                  if (!currentCanvas.classList.contains("is-ready")) {
+                    currentCanvas.classList.add("is-ready");
+                  }
+                  notifyActive(true);
+                }
+              });
+            })
+            .finally(() => {
+              if (ownedBmp) {
+                try {
+                  ownedBmp.close();
+                } catch {}
+                ownedBmp = null;
+              }
+            });
+        } catch (err) {
+          renderPromise = Promise.reject(err);
+        }
+      } else {
+        try {
+          renderPromise = currentEngine.render(video).then(() => {
+            if (!destroyed && enabled && seq === sessionSeq && currentCanvas.isConnected) {
+              if (!currentCanvas.classList.contains("is-ready")) {
+                currentCanvas.classList.add("is-ready");
+              }
+              notifyActive(true);
             }
-            notifyActive(true);
-          }
-        });
-      } catch (err) {
-        renderPromise = Promise.reject(err);
+          });
+        } catch (err) {
+          renderPromise = Promise.reject(err);
+        }
       }
     } else {
       isRendering = false;
@@ -869,13 +913,6 @@ export function createVideoUpscaler(
             nextGpu = gpu;
             nextBackend = "webgpu";
             nextSessionKind = "websr-webgpu";
-            gpu.lost
-              ?.then(() => {
-                if (!destroyed && seq === sessionSeq && nextBackend === "webgpu") {
-                  handleFatalSessionError(seq);
-                }
-              })
-              .catch(() => {});
           } catch {
             if (nextHdrPost) {
               try {
@@ -988,6 +1025,34 @@ export function createVideoUpscaler(
           needsRestart = true;
         }
         return;
+      }
+
+      if (nextBackend === "webgpu" && nextGpu) {
+        nextGpu.lost
+          ?.then(() => {
+            if (
+              !destroyed &&
+              seq === sessionSeq &&
+              gpuDevice === nextGpu &&
+              backend === "webgpu"
+            ) {
+              handleFatalSessionError(seq);
+            }
+          })
+          .catch(() => {});
+      }
+
+      if (nextBackend === "webgl" && nextWebglCtx) {
+        const onContextLost = (e: Event) => {
+          e.preventDefault();
+          if (!destroyed && seq === sessionSeq && webglCtx === nextWebglCtx) {
+            handleFatalSessionError(seq);
+          }
+        };
+        nextCanvas.addEventListener("webglcontextlost", onContextLost);
+        webglLostCleanup = () => {
+          nextCanvas.removeEventListener("webglcontextlost", onContextLost);
+        };
       }
 
       container.appendChild(nextCanvas);

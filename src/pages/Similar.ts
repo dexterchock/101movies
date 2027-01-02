@@ -13,6 +13,8 @@ import {
   attachHorizontalSwipe,
   attachWheelPagination,
   escapeHtml,
+  loadWatchHistory,
+  loadWatchLater,
   observeResponsiveGrid,
   renderSkeletonCards,
   safeSessionGet,
@@ -44,7 +46,14 @@ function resolveSourceTitleZeroWorker(
     if (picked) return picked;
   }
 
-  const preview = api.getPreviewItem(type, id);
+  const preview =
+    api.getPreviewItem(type, id) ||
+    loadWatchHistory().find(
+      (i) => String(i.id) === String(id) && (i.media_type || (i.title ? "movie" : "tv")) === type
+    ) ||
+    loadWatchLater().find(
+      (i) => String(i.id) === String(id) && (i.media_type || (i.title ? "movie" : "tv")) === type
+    );
   if (preview) {
     const rawTitle = preview.title || preview.name || "";
     const zhTitle = preview.zh_title || "";
@@ -93,7 +102,7 @@ export function mount(
   }
 
   const sourceTitle = resolveSourceTitleZeroWorker(type, id);
-  if (sourceTitle) {
+  if (sourceTitle && !api.getSimilarSourceTitle(type, id)) {
     api.rememberSimilarSourceTitle(type, id, sourceTitle);
   }
 
@@ -247,6 +256,8 @@ export function mount(
       if (
         k === "Escape" ||
         k === "Backspace" ||
+        k === "BrowserBack" ||
+        k === "GoBack" ||
         k === "XF86Back" ||
         code === 10009 ||
         code === 461
@@ -274,8 +285,8 @@ export function mount(
       savePage(page);
     }
 
-    prevBtn.disabled = loading || page <= 0;
-    nextBtn.disabled = loading || page >= totalPages - 1;
+    prevBtn.disabled = loading || totalPages === 0 || page <= 0;
+    nextBtn.disabled = loading || totalPages === 0 || page >= totalPages - 1;
 
     applyBrowseGridLayout(grid, gridState);
 

@@ -63,11 +63,12 @@ export function tryRestoreBrowseFocus(container: HTMLElement): boolean {
     const card = container.querySelector<HTMLAnchorElement>(
       `a.media-card[href="${escaped}"]`
     );
-    if (!card) return false;
     pendingBrowseFocusHref = null;
+    if (!card) return false;
     card.focus({ preventScroll: true });
     return true;
   } catch {
+    pendingBrowseFocusHref = null;
     return false;
   }
 }

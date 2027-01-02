@@ -3,6 +3,7 @@ import {
   buildVodProxyUrl,
   getBackupVodProxyUrl,
   isBackupApiActive,
+  isProxyAuthExpiring,
 } from "../api";
 import { onLangChange, t } from "../i18n";
 import { stripM3u8Ads } from "../m3u8Filter";
@@ -467,6 +468,7 @@ export interface HlsPlayerOptions {
 
 export interface HlsPlayerController {
   destroy: () => void;
+  isAlive: () => boolean;
   restartFrom: (seekSec: number) => void;
   getVideoElement: () => HTMLVideoElement;
   getEffectivePlaybackTime: () => number;
@@ -538,6 +540,7 @@ export function createHlsPlayer(
 
   let hls: HlsType | null = null;
   let destroyed = false;
+  let hlsFatalDead = false;
   let playbackGen = 0;
   let pendingSeek = options.initialTime ?? 0;
   let initialSeekApplied = false;
@@ -1076,20 +1079,31 @@ export function createHlsPlayer(
     }
   };
 
+  const ensureNativeSeekRetry = (gen: number) => {
+    if (destroyed || gen !== playbackGen || initialSeekApplied || pendingSeek <= 0) {
+      return;
+    }
+    if (seekRetryAttached || hls !== null) return;
+    seekRetryAttached = true;
+    const retrySeek = () => {
+      if (destroyed || gen !== playbackGen || initialSeekApplied || pendingSeek <= 0) {
+        return;
+      }
+      if (tryApplyNativeSeek(gen)) {
+        seekRetryAttached = false;
+      }
+    };
+    video.addEventListener("loadedmetadata", retrySeek, { once: true, signal });
+    video.addEventListener("loadeddata", retrySeek, { once: true, signal });
+    video.addEventListener("canplay", retrySeek, { once: true, signal });
+  };
+
   const applyInitialSeekAndPlay = (gen = playbackGen) => {
     if (destroyed || gen !== playbackGen) return;
     if (pendingSeek > 0 && !initialSeekApplied) {
       const applied = tryApplyNativeSeek(gen);
-      if (!applied && !seekRetryAttached && hls === null) {
-        seekRetryAttached = true;
-        const retrySeek = () => {
-          if (destroyed || gen !== playbackGen || initialSeekApplied || pendingSeek <= 0) return;
-          if (tryApplyNativeSeek(gen)) {
-            seekRetryAttached = false;
-          }
-        };
-        video.addEventListener("loadeddata", retrySeek, { once: true, signal });
-        video.addEventListener("canplay", retrySeek, { once: true, signal });
+      if (!applied) {
+        ensureNativeSeekRetry(gen);
       }
     }
     if (initialPausedPending) {
@@ -1373,6 +1387,11 @@ export function createHlsPlayer(
         !useDirectNativeHls &&
         currentPlayingSrc.indexOf("/api/vod/proxy") !== -1
       ) {
+        if (options.proxyAuth && isProxyAuthExpiring(options.proxyAuth, 60)) {
+          hlsFatalDead = true;
+          options.onError?.({ established: playbackEstablished });
+          return;
+        }
         triedDirectNative = true;
         pendingSeek = video.currentTime || pendingSeek;
         useDirectNativeHls = true;
@@ -1380,6 +1399,7 @@ export function createHlsPlayer(
         useManifestProxy = false;
         void startPlayback(playbackEstablished);
       } else {
+        hlsFatalDead = true;
         options.onError?.({ established: playbackEstablished });
       }
     },
@@ -1414,6 +1434,7 @@ export function createHlsPlayer(
   const startPlayback = async (preserveEstablished = false) => {
     if (destroyed || !normalizedSrc) return;
     const gen = ++playbackGen;
+    hlsFatalDead = false;
     initialSeekApplied = false;
     seekRetryAttached = false;
     if (!preserveEstablished) {
@@ -1585,6 +1606,7 @@ export function createHlsPlayer(
             }, delayMs);
           } else {
             destroyHlsInstance();
+            hlsFatalDead = true;
             options.onError?.({ established: playbackEstablished });
           }
         } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
@@ -1598,10 +1620,12 @@ export function createHlsPlayer(
             hls?.recoverMediaError();
           } else {
             destroyHlsInstance();
+            hlsFatalDead = true;
             options.onError?.({ established: playbackEstablished });
           }
         } else {
           destroyHlsInstance();
+          hlsFatalDead = true;
           options.onError?.({ established: playbackEstablished });
         }
       });
@@ -1637,7 +1661,13 @@ export function createHlsPlayer(
         "loadedmetadata",
         () => {
           if (destroyed || gen !== playbackGen) return;
-          if (!preferDirectFirst && useDirectNativeHls && triedBackupManifest) {
+          if (
+            !preferDirectFirst &&
+            useDirectNativeHls &&
+            triedBackupManifest &&
+            !playbackEstablished &&
+            !(options.proxyAuth && isProxyAuthExpiring(options.proxyAuth, 60))
+          ) {
             markHostProxyFailed(normalizedSrc);
           }
           applyInitialSeekAndPlay(gen);
@@ -1901,6 +1931,7 @@ export function createHlsPlayer(
   void startPlayback();
 
   return {
+    isAlive: () => !destroyed && !hlsFatalDead,
     getVideoElement: () => video,
     getEffectivePlaybackTime() {
       if (
@@ -2062,7 +2093,9 @@ export function createHlsPlayer(
       initialSeekApplied = false;
       skipSegments?.reset(safe);
       if (safe > 0) {
-        tryApplyNativeSeek(playbackGen);
+        if (!tryApplyNativeSeek(playbackGen)) {
+          ensureNativeSeekRetry(playbackGen);
+        }
       } else {
         try {
           video.currentTime = 0;

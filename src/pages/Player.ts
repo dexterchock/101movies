@@ -3,6 +3,7 @@ import {
   isProxyAuthExpiring,
   parseProxyAuthExp,
   prewarmStreamManifests,
+  safeLocalStorageSet,
 } from "../api";
 import { SITE_ORIGIN, isStaticDataEnabled } from "../siteConfig";
 import {
@@ -452,6 +453,11 @@ export function mount(
       if (idx >= 0) return idx;
     }
     if (!hasStandardMSE() && sources.length > 0) {
+      const preferredLang = sources[0]?.audioLang;
+      const sameLangProxyIdx = sources.findIndex(
+        (s) => !s.directManifest && s.audioLang === preferredLang
+      );
+      if (sameLangProxyIdx >= 0) return sameLangProxyIdx;
       const proxyFriendlyIdx = sources.findIndex((s) => !s.directManifest);
       if (proxyFriendlyIdx >= 0) return proxyFriendlyIdx;
     }
@@ -683,6 +689,9 @@ export function mount(
   let guestFailedStreamKey: string | null = null;
   let lastHostMediaKey = "";
   let attemptedGuestManualPickKey = "";
+  let guestManualPickSeq = 0;
+  let guestManualPickInFlightKey: string | null = null;
+  let guestManualPickAbort: AbortController | null = null;
   let requestedGuestSeasonNum: number | null = null;
   let activeGuestLeaveModal: { destroy: () => void } | null = null;
   let resumeSeq = 0;
@@ -1466,17 +1475,19 @@ export function mount(
             loadingSeasonNum = null;
             missingSeasonEmpty.add(targetSeasonNum);
             renderActionsRight();
-            flushSeasonCallbacks(reqSeq, false);
+            flushSeasonCallbacks(reqSeq, watchParty.isGuest());
           }
           return;
         }
 
+        const defaultSrvIdxBefore =
+          sources.length > 0 ? getPreferredDefaultServerIndex() : 0;
         const prevActiveSeasonNum =
           activeServerIndex !== null
             ? sources[activeServerIndex]?.seasons?.[activeSeasonIndex]?.seasonNumber
             : undefined;
         const prevViewedSeasonNum =
-          sources[viewedServerIndex ?? activeServerIndex ?? -1]?.seasons?.[viewedSeasonIndex]
+          sources[viewedServerIndex ?? activeServerIndex ?? defaultSrvIdxBefore]?.seasons?.[viewedSeasonIndex]
             ?.seasonNumber;
 
         const baseSiteId = (sid: string) => sid.replace(/_(?:guo|yue)$/i, "");
@@ -1537,8 +1548,12 @@ export function mount(
           }
         }
         if (prevViewedSeasonNum !== undefined) {
+          const defaultSrvIdx =
+            sources.length > 0 ? getPreferredDefaultServerIndex() : 0;
           const vSrvIdx =
-            viewedServerIndex !== null ? viewedServerIndex : activeServerIndex ?? 0;
+            viewedServerIndex !== null
+              ? viewedServerIndex
+              : activeServerIndex ?? defaultSrvIdx;
           const remappedViewedIdx = sources[vSrvIdx]?.seasons?.findIndex(
             (s) => s.seasonNumber === prevViewedSeasonNum
           );
@@ -1554,13 +1569,15 @@ export function mount(
         }
         loadingSeasonNum = null;
 
+        const defaultSrvIdx =
+          sources.length > 0 ? getPreferredDefaultServerIndex() : 0;
         const popoverSrvIdx =
           viewedServerIndex !== null && sources[viewedServerIndex]
             ? viewedServerIndex
             : activeServerIndex !== null
             ? activeServerIndex
-            : 0;
-        const popoverSrv = sources[popoverSrvIdx] || sources[0];
+            : defaultSrvIdx;
+        const popoverSrv = sources[popoverSrvIdx] || sources[defaultSrvIdx];
         let serverSeasons = popoverSrv?.seasons || [];
         let loadedIdx = serverSeasons.findIndex(
           (s) => s.seasonNumber === targetSeasonNum
@@ -1569,7 +1586,11 @@ export function mount(
           const fallbackSrvIdx = findBestServerForSeason(targetSeasonNum);
           if (fallbackSrvIdx >= 0) {
             viewedServerIndex =
-              activeServerIndex !== null && fallbackSrvIdx === activeServerIndex
+              activeServerIndex !== null
+                ? fallbackSrvIdx === activeServerIndex
+                  ? null
+                  : fallbackSrvIdx
+                : fallbackSrvIdx === defaultSrvIdx
                 ? null
                 : fallbackSrvIdx;
             serverSeasons = sources[fallbackSrvIdx].seasons || [];
@@ -1593,7 +1614,7 @@ export function mount(
         loadingSeasonNum = null;
         missingSeasonEmpty.add(targetSeasonNum);
         renderActionsRight();
-        flushSeasonCallbacks(reqSeq, false);
+        flushSeasonCallbacks(reqSeq, watchParty.isGuest());
       });
   }
 
@@ -1697,12 +1718,25 @@ export function mount(
     activeSeasonIndex = 0;
     activeEpisodeIndex = 0;
     syncPopoverViewToActive();
-    serverPage = 0;
 
-    if (savedProgress?.manualPick) {
+    const hadManualProgress = Boolean(savedProgress?.manualPick);
+    if (hadManualProgress && savedProgress) {
+      savedProgress = {
+        ...savedProgress,
+        sourceId: undefined,
+        manualPick: undefined,
+      };
+    }
+
+    const preferredIdx =
+      defaultSources.length > 0 ? getPreferredDefaultServerIndex() : 0;
+    const pages = buildServerPages(sources, serverBarWidth, detectedQualities);
+    serverPage = findPageForSourceIndex(pages, preferredIdx);
+
+    if (hadManualProgress && savedProgress) {
       const clearedProgress: WatchProgress = {
         ...savedProgress,
-        sourceId: defaultSources[0]?.sourceId,
+        sourceId: defaultSources[preferredIdx]?.sourceId,
         manualPick: undefined,
       };
       savedProgress = clearedProgress;
@@ -1711,7 +1745,7 @@ export function mount(
 
     if (isPlaying) {
       if (defaultSources.length > 0) {
-        startPlaybackWithProgress(0, 0, 0, 0);
+        startPlaybackWithProgress(preferredIdx, 0, 0, 0);
       } else {
         isPlaying = false;
         activeServerIndex = null;
@@ -1903,7 +1937,7 @@ export function mount(
           !(item.id.toString() === id && (item.media_type || "movie") === type)
       );
       filtered.unshift(toSlimHistoryItem(mediaDetails, type, mergedProgress));
-      localStorage.setItem(
+      safeLocalStorageSet(
         "watch_history",
         JSON.stringify(filtered.slice(0, 20))
       );
@@ -2198,7 +2232,7 @@ export function mount(
       requestedGuestSeasonNum = null;
     }
 
-    if (resolving || sources.length === 0) {
+    if (resolving || sources.length === 0 || retryingStream) {
       return;
     }
 
@@ -2209,30 +2243,63 @@ export function mount(
     // If Host selected a manualPick not yet in Guest's sources list, fetch it once
     if (
       hMedia.manualPick &&
-      !sources.some((s) => s.sourceId === hMedia.manualPick!.sourceId) &&
-      attemptedGuestManualPickKey !== hMedia.manualPick.sourceId
+      !sources.some((s) => s.sourceId === hMedia.manualPick!.sourceId)
     ) {
       const mp = hMedia.manualPick;
-      attemptedGuestManualPickKey = mp.sourceId;
-      api
-        .searchRawVodSources(type, id, mp.keyword, signal)
-        .then((res) => {
-          if (signal.aborted) return;
-          const list = res?.sources || [];
-          const matched =
-            list.find((s) => s.sourceId === mp.sourceId) ||
-            list.find((s) => s.vodName === mp.vodName);
-          if (matched) {
-            manualOverrideSource = { ...matched, isManual: true };
-            rebuildSourcesList();
-            renderBottomBar();
-          }
-          reconcileGuestState();
-        })
-        .catch(() => {
-          if (!signal.aborted) reconcileGuestState();
-        });
-      return;
+      if (guestManualPickInFlightKey === mp.sourceId) {
+        return;
+      }
+      if (attemptedGuestManualPickKey !== mp.sourceId) {
+        if (guestManualPickAbort) {
+          try {
+            guestManualPickAbort.abort();
+          } catch {}
+        }
+        const pickAc = new AbortController();
+        guestManualPickAbort = pickAc;
+        const mySeq = ++guestManualPickSeq;
+        guestManualPickInFlightKey = mp.sourceId;
+        attemptedGuestManualPickKey = mp.sourceId;
+        const onMainAbort = () => pickAc.abort();
+        signal.addEventListener("abort", onMainAbort, { once: true });
+        api
+          .searchRawVodSources(type, id, mp.keyword, pickAc.signal)
+          .then((res) => {
+            signal.removeEventListener("abort", onMainAbort);
+            if (signal.aborted || mySeq !== guestManualPickSeq) return;
+            guestManualPickInFlightKey = null;
+            if (guestManualPickAbort === pickAc) guestManualPickAbort = null;
+            const list = res?.sources || [];
+            const matched =
+              list.find((s) => s.sourceId === mp.sourceId) ||
+              list.find((s) => s.vodName === mp.vodName);
+            if (matched) {
+              const prevActiveSrc =
+                activeServerIndex !== null ? sources[activeServerIndex] : null;
+              manualOverrideSource = { ...matched, isManual: true };
+              rebuildSourcesList();
+              if (prevActiveSrc) {
+                const remappedIdx = sources.findIndex(
+                  (s) =>
+                    s.sourceId === prevActiveSrc.sourceId &&
+                    s.vodId === prevActiveSrc.vodId &&
+                    Boolean(s.isManual) === Boolean(prevActiveSrc.isManual)
+                );
+                activeServerIndex = remappedIdx >= 0 ? remappedIdx : null;
+              }
+              renderBottomBar();
+            }
+            reconcileGuestState();
+          })
+          .catch(() => {
+            signal.removeEventListener("abort", onMainAbort);
+            if (signal.aborted || mySeq !== guestManualPickSeq) return;
+            guestManualPickInFlightKey = null;
+            if (guestManualPickAbort === pickAc) guestManualPickAbort = null;
+            reconcileGuestState();
+          });
+        return;
+      }
     }
 
     let targetServerIdx = -1;
@@ -2308,11 +2375,15 @@ export function mount(
           hMedia.episodeIndex ?? 0
         );
 
+    const activeSrcForCompare =
+      activeServerIndex !== null ? sources[activeServerIndex] : undefined;
     const sameStream =
       isPlaying &&
       hlsController !== null &&
       ((usingFallback && activeServerIndex !== null) ||
-        activeServerIndex === targetServerIdx) &&
+        (activeServerIndex === targetServerIdx &&
+          activeSrcForCompare?.sourceId === targetServer.sourceId &&
+          activeSrcForCompare?.vodId === targetServer.vodId)) &&
       activeSeasonIndex === targetSeasonIdx &&
       activeEpisodeIndex === targetEpIdx;
 
@@ -2668,7 +2739,7 @@ export function mount(
     if (!savedProgress || sources.length === 0) return;
 
     const myResumeSeq = ++resumeSeq;
-    let targetServerIdx = 0;
+    let targetServerIdx = getPreferredDefaultServerIndex();
     let foundManualIdx = -1;
     if (savedProgress.sourceId) {
       const foundIdx = sources.findIndex(
@@ -2957,46 +3028,51 @@ export function mount(
     }
     triedServerIndices.add(activeServerIndex);
 
-    // Prefer servers matching the current audio language (e.g. 粤语 / 国语) before switching languages
-    const langPasses = currentAudioLang ? [true, false] : [false];
+    // Prefer servers matching the current audio language (incl. original audio where audioLang is undefined),
+    // and on non-MSE (iOS native HLS) exhaust proxy-friendly servers before directManifest fallbacks.
+    const langPasses = [true, false];
+    const directPasses = !hasStandardMSE() ? [true, false] : [false];
     for (const matchLang of langPasses) {
-      for (let offset = 1; offset < sources.length; offset++) {
-        const candidateIdx = (activeServerIndex + offset) % sources.length;
-        if (triedServerIndices.has(candidateIdx)) continue;
-        const candidate = sources[candidateIdx];
-        if (matchLang && candidate?.audioLang !== currentAudioLang) continue;
-        const compat = findCompatibleTargetForServer(
-          candidate,
-          currentSeasonNum,
-          currentEpLabel,
-          activeSeasonIndex,
-          activeEpisodeIndex
-        );
-        if (!compat) {
-          triedServerIndices.add(candidateIdx);
-          continue;
+      for (const requireProxyFriendly of directPasses) {
+        for (let offset = 1; offset < sources.length; offset++) {
+          const candidateIdx = (activeServerIndex + offset) % sources.length;
+          if (triedServerIndices.has(candidateIdx)) continue;
+          const candidate = sources[candidateIdx];
+          if (matchLang && candidate?.audioLang !== currentAudioLang) continue;
+          if (requireProxyFriendly && candidate?.directManifest) continue;
+          const compat = findCompatibleTargetForServer(
+            candidate,
+            currentSeasonNum,
+            currentEpLabel,
+            activeSeasonIndex,
+            activeEpisodeIndex
+          );
+          if (!compat) {
+            triedServerIndices.add(candidateIdx);
+            continue;
+          }
+          const pages = buildServerPages(sources, serverBarWidth, detectedQualities);
+          serverPage = findPageForSourceIndex(pages, candidateIdx);
+          const liveTime = hlsController?.getEffectivePlaybackTime() || currentVideoTime;
+          const guestHostState = watchParty.isGuest() ? watchParty.getHostState() : null;
+          if (guestHostState) {
+            pendingInitialPaused = !guestHostState.playing || Boolean(guestHostState.hold);
+          }
+          startPlaybackWithProgress(
+            candidateIdx,
+            compat.seasonIdx,
+            compat.episodeIdx,
+            liveTime,
+            true,
+            undefined,
+            watchParty.isGuest()
+          );
+          if (guestHostState?.hold && guestHostState.holdSeq && hlsController) {
+            hlsController.setSyncHoldBanner(true);
+            attachGuestReadyWaiter(guestHostState.holdSeq, guestHostState.currentTime);
+          }
+          return;
         }
-        const pages = buildServerPages(sources, serverBarWidth, detectedQualities);
-        serverPage = findPageForSourceIndex(pages, candidateIdx);
-        const liveTime = hlsController?.getEffectivePlaybackTime() || currentVideoTime;
-        const guestHostState = watchParty.isGuest() ? watchParty.getHostState() : null;
-        if (guestHostState) {
-          pendingInitialPaused = !guestHostState.playing || Boolean(guestHostState.hold);
-        }
-        startPlaybackWithProgress(
-          candidateIdx,
-          compat.seasonIdx,
-          compat.episodeIdx,
-          liveTime,
-          true,
-          undefined,
-          watchParty.isGuest()
-        );
-        if (guestHostState?.hold && guestHostState.holdSeq && hlsController) {
-          hlsController.setSyncHoldBanner(true);
-          attachGuestReadyWaiter(guestHostState.holdSeq, guestHostState.currentTime);
-        }
-        return;
       }
     }
 
@@ -3498,6 +3574,8 @@ export function mount(
         }
       }
       abortDanmakuFetch();
+      clearHostVideoListeners();
+      clearGuestReadyWaiter();
       if (hlsController) {
         watchParty.detachVideoElement(hlsController.getVideoElement());
         hlsController.setSyncHoldBanner(false);
@@ -3576,10 +3654,22 @@ export function mount(
       return;
     }
 
-    // Playing state: maintain active HLS video instance unless URL changed
+    if (retryingStream) {
+      if (hlsController && !hlsController.isAlive()) {
+        clearHostVideoListeners();
+        clearGuestReadyWaiter();
+        watchParty.detachVideoElement(hlsController.getVideoElement());
+        hlsController.destroy();
+        hlsController = null;
+        currentPlayedUrl = "";
+      }
+      return;
+    }
+
+    // Playing state: maintain active HLS video instance unless URL/auth/server changed
     if (isPlayerMounted && derived.activeStreamUrl) {
-      const nextPlayedKey = derived.activeStreamUrl;
-      if (hlsController && currentPlayedUrl === nextPlayedKey) {
+      const nextPlayedKey = `${derived.activeStreamUrl}|${derived.activeEpisodeObj?.proxyAuth || ""}|${derived.activeServer?.sourceId || ""}|${derived.activeServer?.directManifest ? "1" : "0"}`;
+      if (hlsController && hlsController.isAlive() && currentPlayedUrl === nextPlayedKey) {
         const shouldRestart = pendingSameUrlRestart;
         pendingSameUrlRestart = false;
         const initPaused = pendingInitialPaused;
@@ -3728,6 +3818,15 @@ export function mount(
           applyDetectedQuality(derived.activeServer.sourceId, q);
         },
       });
+      hlsController.getVideoElement().addEventListener(
+        "loadedmetadata",
+        () => {
+          if (!signal.aborted && watchParty.isGuest()) {
+            reconcileGuestState();
+          }
+        },
+        { signal }
+      );
       syncHostVideoListeners();
       syncGuestAutoplayBanner();
       syncDanmakuForCurrentPlayback();
@@ -4222,9 +4321,20 @@ export function mount(
   }
 
   function openSimilarPage(): void {
-    const srcTitle = getCurrentSourceTitle();
-    if (srcTitle) {
-      api.rememberSimilarSourceTitle(type, id, srcTitle);
+    if (details) {
+      const rawTitle = details.title || details.name || "";
+      const fallbackVodZhTitle = cleanDisplayZhTitle(sources[0]?.vodName);
+      api.rememberSimilarSourceTitle(type, id, {
+        en: details.en_title || rawTitle || undefined,
+        zh: details.zh_title || fallbackVodZhTitle || undefined,
+        raw: rawTitle || undefined,
+        isChineseOrigin: Boolean(details.is_chinese_origin),
+      });
+    } else {
+      const srcTitle = getCurrentSourceTitle();
+      if (srcTitle) {
+        api.rememberSimilarSourceTitle(type, id, srcTitle);
+      }
     }
     navigateLeavingGuestIfNeeded(`/similar/${type}/${id}`);
   }
@@ -4450,6 +4560,7 @@ export function mount(
       active && serverBarEl.contains(active) ? active.dataset.serverNav : undefined;
 
     if (detailsUnavailable && !details) {
+      serverBarEl.replaceChildren();
       actionsRightEl.replaceChildren();
       return;
     }
@@ -4810,6 +4921,7 @@ export function mount(
     popoverWrapRef = null;
 
     if (detailsUnavailable && !details) {
+      serverBarEl.replaceChildren();
       actionsRightEl.replaceChildren();
       return;
     }
@@ -5765,6 +5877,13 @@ export function mount(
     destroy() {
       activeGuestLeaveModal?.destroy();
       activeGuestLeaveModal = null;
+      if (guestManualPickAbort) {
+        try {
+          guestManualPickAbort.abort();
+        } catch {}
+        guestManualPickAbort = null;
+      }
+      guestManualPickInFlightKey = null;
       clearHostVideoListeners();
       clearGuestReadyWaiter();
       pendingSeasonSeq = 0;

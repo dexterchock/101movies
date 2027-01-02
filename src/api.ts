@@ -626,6 +626,44 @@ function prunePersistentPrefix(
   return Math.max(0, valid.length - excess);
 }
 
+export interface SimilarSourceTitleEntry {
+  en?: string;
+  zh?: string;
+  raw?: string;
+  isChineseOrigin?: boolean;
+}
+
+export function safeLocalStorageSet(key: string, value: string): boolean {
+  const storage = getStorage("local");
+  if (!storage) return false;
+  try {
+    storage.setItem(key, value);
+    return true;
+  } catch {
+    const prefix = getCachePrefix("local");
+    try {
+      const remaining = prunePersistentPrefix(
+        storage,
+        prefix,
+        Math.floor(API_LS_MAX_ENTRIES / 2)
+      );
+      persistentPrefixCounts.local = remaining;
+      storage.setItem(key, value);
+      return true;
+    } catch {
+      try {
+        const remaining = prunePersistentPrefix(storage, prefix, 0);
+        persistentPrefixCounts.local = remaining;
+        storage.setItem(key, value);
+        return true;
+      } catch {
+        persistentPrefixCounts.local = null;
+        return false;
+      }
+    }
+  }
+}
+
 function writePersistentCache<T>(
   kind: "local" | "session",
   key: string,
@@ -1647,18 +1685,30 @@ export const api = {
   rememberSimilarSourceTitle(
     type: "movie" | "tv",
     id: string,
-    title: string
+    title: string | SimilarSourceTitleEntry
   ): void {
-    const clean = (title || "").trim();
-    if (!clean || !/^\d+$/.test(id)) return;
+    const entry: SimilarSourceTitleEntry =
+      typeof title === "string"
+        ? { raw: title.trim() }
+        : {
+            en: title.en?.trim() || undefined,
+            zh: title.zh?.trim() || undefined,
+            raw: title.raw?.trim() || undefined,
+            isChineseOrigin: Boolean(title.isChineseOrigin),
+          };
+    const hasText = Boolean(entry.en || entry.zh || entry.raw);
+    if (!hasText || !/^\d+$/.test(id)) return;
     const storage = getStorage("session");
     if (!storage) return;
     try {
       const raw = storage.getItem(SIMILAR_SOURCE_TITLES_KEY);
-      const parsed: Record<string, string> = raw ? JSON.parse(raw) : {};
+      const parsed: Record<string, string | SimilarSourceTitleEntry> = raw
+        ? JSON.parse(raw)
+        : {};
       const key = `${type}:${id}`;
       delete parsed[key];
-      parsed[key] = clean;
+      parsed[key] =
+        typeof title === "string" ? title.trim() : entry;
       const keys = Object.keys(parsed);
       while (keys.length > SIMILAR_SOURCE_TITLES_MAX) {
         const oldest = keys.shift();
@@ -1674,9 +1724,26 @@ export const api = {
     try {
       const raw = storage.getItem(SIMILAR_SOURCE_TITLES_KEY);
       if (!raw) return undefined;
-      const parsed = JSON.parse(raw) as Record<string, string>;
+      const parsed = JSON.parse(raw) as Record<
+        string,
+        string | SimilarSourceTitleEntry
+      >;
       const val = parsed?.[`${type}:${id}`];
-      return typeof val === "string" && val.trim() ? val.trim() : undefined;
+      if (typeof val === "string") {
+        return val.trim() ? val.trim() : undefined;
+      }
+      if (val && typeof val === "object") {
+        const rawT = val.raw || "";
+        const en = val.en || rawT;
+        const zh = val.zh || "";
+        const picked = isZh()
+          ? zh || en || rawT
+          : val.isChineseOrigin && zh
+          ? zh
+          : en || zh || rawT;
+        return picked.trim() ? picked.trim() : undefined;
+      }
+      return undefined;
     } catch {
       return undefined;
     }
@@ -1963,10 +2030,11 @@ export const api = {
 
   evictVodResolveCache(type: "movie" | "tv", id: string): void {
     const baseKey = `${type}:${id}`;
-    vodResolveCache.delete(baseKey);
+    const resolvePrefix = `${type}_${id}_`;
     const seasonPrefix = `${type}:${id}:season:`;
+    vodResolveCache.delete(baseKey);
     Array.from(vodResolveCache.keys()).forEach((k) => {
-      if (k.indexOf(seasonPrefix) === 0) {
+      if (k.indexOf(resolvePrefix) === 0 || k.indexOf(seasonPrefix) === 0) {
         vodResolveCache.delete(k);
       }
     });

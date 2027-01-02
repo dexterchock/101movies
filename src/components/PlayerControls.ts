@@ -477,7 +477,14 @@ export function createPlayerControls(
     inputEl.addEventListener(
       "keydown",
       (e: KeyboardEvent) => {
-        e.stopPropagation();
+        const isVerticalArrow =
+          e.key === "ArrowUp" ||
+          e.key === "ArrowDown" ||
+          e.code === "ArrowUp" ||
+          e.code === "ArrowDown";
+        if (!isVerticalArrow) {
+          e.stopPropagation();
+        }
         if (e.key === "Enter" || e.code === "Enter") {
           e.preventDefault();
           commitInput();

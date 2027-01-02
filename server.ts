@@ -141,6 +141,7 @@ async function startServer() {
           forbidden.headers.forEach((val, key) => res.setHeader(key, val));
           return forbidden.text().then((body) => res.status(403).send(body));
         }
+        (res.locals as Record<string, unknown>).vodProxyOriginFallback = true;
       } else {
         allowedCorsOrigin = guard.corsOrigin;
       }
@@ -617,7 +618,9 @@ async function startServer() {
         : undefined;
 
     let seriesYear: string | undefined;
-    if (id && /^\d+$/.test(id) && TMDB_API_KEY) {
+    const hasNumericId = Boolean(id && /^\d+$/.test(id));
+    let resolvedCanonical = false;
+    if (hasNumericId && id && TMDB_API_KEY) {
       try {
         const meta = await getTmdbCandidateMetadata(type, id, TMDB_API_KEY);
         const canonicalEn =
@@ -639,34 +642,48 @@ async function startServer() {
             (seasonYear ? String(seasonYear) : undefined) ||
             meta.releaseYear ||
             year;
+          resolvedCanonical = true;
         }
       } catch {}
     }
 
-    const danmuApiUrl = getDanmuApiUrl(process.env);
-    if (!danmuApiUrl) {
-      return res.json({ comments: [] });
-    }
-
-    const cacheKey = buildDanmuCacheKey({
-      type,
-      title,
-      enTitle,
-      year,
-      season,
-      episode,
-    });
-    const staleCached = sqliteSyncDb
-      ? await readDanmuCache(localSyncEnv as unknown as Record<string, unknown>, cacheKey)
-      : null;
+    const cacheKey =
+      hasNumericId || title || enTitle
+        ? buildDanmuCacheKey({
+            id,
+            type,
+            title,
+            enTitle,
+            year,
+            season,
+            episode,
+          })
+        : "";
+    const allowCacheWrite = Boolean(
+      cacheKey && (!hasNumericId || resolvedCanonical)
+    );
+    const staleCached =
+      sqliteSyncDb && cacheKey
+        ? await readDanmuCache(localSyncEnv as unknown as Record<string, unknown>, cacheKey)
+        : null;
     if (staleCached?.isFresh) {
       res.setHeader("Content-Type", "application/json; charset=utf-8");
       res.setHeader("X-Danmu-Cache", "D1-HIT");
       return res.send(staleCached.payload);
     }
 
+    const danmuApiUrl = getDanmuApiUrl(process.env);
+    if (!danmuApiUrl || (!title && !enTitle)) {
+      if (staleCached && staleCached.commentCount > 0) {
+        res.setHeader("Content-Type", "application/json; charset=utf-8");
+        res.setHeader("X-Danmu-Cache", "D1-STALE");
+        return res.send(staleCached.payload);
+      }
+      return res.json({ comments: [] });
+    }
+
     try {
-      const { data } = await fetchDanmuForMedia({
+      const { data, hadError } = await fetchDanmuForMedia({
         type,
         title,
         enTitle,
@@ -676,10 +693,15 @@ async function startServer() {
         episode,
         danmuApiUrl,
       });
-      if (sqliteSyncDb && data) {
-        const commentCount = Array.isArray(data.comments)
-          ? data.comments.length
-          : 0;
+      const commentCount = Array.isArray(data?.comments)
+        ? data.comments.length
+        : 0;
+      if (commentCount === 0 && staleCached && staleCached.commentCount > 0) {
+        res.setHeader("Content-Type", "application/json; charset=utf-8");
+        res.setHeader("X-Danmu-Cache", "D1-STALE");
+        return res.send(staleCached.payload);
+      }
+      if (!hadError && allowCacheWrite && sqliteSyncDb && data) {
         const ttl =
           commentCount === 0
             ? DANMU_EMPTY_TTL_MS
@@ -697,7 +719,7 @@ async function startServer() {
       return res.json(data);
     } catch (err) {
       console.error("Failed to fetch danmu:", err);
-      if (staleCached) {
+      if (staleCached && staleCached.commentCount > 0) {
         res.setHeader("Content-Type", "application/json; charset=utf-8");
         res.setHeader("X-Danmu-Cache", "D1-STALE");
         return res.send(staleCached.payload);
@@ -807,6 +829,14 @@ async function startServer() {
         forbidden.headers.forEach((val, key) => res.setHeader(key, val));
         return forbidden.text().then((body) => res.status(403).send(body));
       }
+    } else if ((res.locals as Record<string, unknown>).vodProxyOriginFallback) {
+      const forbidden = buildForbiddenResponse(
+        fullReqUrl,
+        "origin-forbidden",
+        allowedCorsOrigin
+      );
+      forbidden.headers.forEach((val, key) => res.setHeader(key, val));
+      return forbidden.text().then((body) => res.status(403).send(body));
     }
 
     if (isHeadOnly) {
@@ -877,11 +907,19 @@ async function startServer() {
     nodeStream.pipe(res);
   };
 
-  app.get("/api/vod/proxy", (req, res) => {
-    void handleExpressVodProxy(req, res, false);
-  });
   app.head("/api/vod/proxy", (req, res) => {
-    void handleExpressVodProxy(req, res, true);
+    void handleExpressVodProxy(req, res, true).catch((err) => {
+      console.error("Failed to handle HEAD /api/vod/proxy:", err);
+      if (!res.headersSent) res.status(502);
+      res.end();
+    });
+  });
+  app.get("/api/vod/proxy", (req, res) => {
+    void handleExpressVodProxy(req, res, false).catch((err) => {
+      console.error("Failed to handle GET /api/vod/proxy:", err);
+      if (!res.headersSent) res.status(502);
+      res.end();
+    });
   });
 
   if (process.env.NODE_ENV !== "production") {
@@ -919,6 +957,7 @@ async function startServer() {
 
     app.use(
       express.static(distPath, {
+        index: false,
         setHeaders: (res, filePath) => {
           res.setHeader("X-Content-Type-Options", "nosniff");
           if (filePath.endsWith("index.html")) {
@@ -957,12 +996,12 @@ async function startServer() {
         const canonical = `${origin}/player/${rawType}/${id}`;
         const ogImg = `${origin}/api/og/${rawType}/${id}?v=3`;
         const injected = htmlRaw
-          .replace(/<title>[^<]*<\/title>/i, `<title>${escAttr(displayTitle)} · 101Movies</title>`)
-          .replace(/(<meta[^>]+property="og:title"[^>]+content=")[^"]*(")/i, `$1${escAttr(displayTitle)}$2`)
-          .replace(/(<meta[^>]+property="og:description"[^>]+content=")[^"]*(")/i, `$1${escAttr(overview)}$2`)
-          .replace(/(<meta[^>]+property="og:url"[^>]+content=")[^"]*(")/i, `$1${escAttr(canonical)}$2`)
-          .replace(/(<meta[^>]+property="og:image"[^>]+content=")[^"]*(")/i, `$1${escAttr(ogImg)}$2`)
-          .replace(/(<meta[^>]+name="robots"[^>]+content=")[^"]*(")/i, `$1noindex, nofollow, noarchive$2`);
+          .replace(/<title>[^<]*<\/title>/i, () => `<title>${escAttr(displayTitle)} · 101Movies</title>`)
+          .replace(/(<meta[^>]+property="og:title"[^>]+content=")[^"]*(")/i, (_, pre, post) => `${pre}${escAttr(displayTitle)}${post}`)
+          .replace(/(<meta[^>]+property="og:description"[^>]+content=")[^"]*(")/i, (_, pre, post) => `${pre}${escAttr(overview)}${post}`)
+          .replace(/(<meta[^>]+property="og:url"[^>]+content=")[^"]*(")/i, (_, pre, post) => `${pre}${escAttr(canonical)}${post}`)
+          .replace(/(<meta[^>]+property="og:image"[^>]+content=")[^"]*(")/i, (_, pre, post) => `${pre}${escAttr(ogImg)}${post}`)
+          .replace(/(<meta[^>]+name="robots"[^>]+content=")[^"]*(")/i, (_, pre, post) => `${pre}noindex, nofollow, noarchive${post}`);
         return res.type("text/html; charset=utf-8").send(injected);
       } catch {
         return res.sendFile(indexHtmlPath);

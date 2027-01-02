@@ -7,6 +7,7 @@ import {
   isBackupApiActive,
   isQuotaOrFailOpenResponse,
   maybeReloadForStaleApiToken,
+  safeLocalStorageSet,
 } from "./api";
 import { isZh, t } from "./i18n";
 import type { MediaItem } from "./types";
@@ -31,6 +32,7 @@ let pullPromise: Promise<boolean> | null = null;
 let pullAbort: AbortController | null = null;
 let pushInflightCount = 0;
 let syncEpoch = 0;
+let pendingPushSeq = 0;
 let pushQueueTail: Promise<boolean> = Promise.resolve(false);
 
 let lastProgressPushAt = 0;
@@ -53,7 +55,7 @@ function writeJsonArray(key: string, items: MediaItem[]): void {
   if (typeof window === "undefined") return;
   try {
     if (items.length > 0) {
-      localStorage.setItem(key, JSON.stringify(items));
+      safeLocalStorageSet(key, JSON.stringify(items));
     } else {
       localStorage.removeItem(key);
     }
@@ -180,12 +182,19 @@ function setPendingSyncPush(
       localStorage.removeItem(SYNC_PENDING_PUSH_KEY);
       return;
     }
+    pendingPushSeq++;
     const existing = getPendingSyncModes() || {};
     const next: PendingSyncModes = {
-      h: modes?.historyMode ?? existing.h ?? "merge",
-      s: modes?.savedMode ?? existing.s ?? "merge",
+      h:
+        modes?.historyMode === "replace" || existing.h === "replace"
+          ? "replace"
+          : modes?.historyMode ?? existing.h ?? "merge",
+      s:
+        modes?.savedMode === "replace" || existing.s === "replace"
+          ? "replace"
+          : modes?.savedMode ?? existing.s ?? "merge",
     };
-    localStorage.setItem(SYNC_PENDING_PUSH_KEY, JSON.stringify(next));
+    safeLocalStorageSet(SYNC_PENDING_PUSH_KEY, JSON.stringify(next));
   } catch {}
 }
 
@@ -730,7 +739,9 @@ export async function pairWithSyncCode(
     syncEpoch++;
     pullAbort?.abort();
     pullAbort = null;
-    localStorage.setItem(SYNC_GROUP_ID_KEY, data.groupId);
+    if (!safeLocalStorageSet(SYNC_GROUP_ID_KEY, data.groupId)) {
+      return { ok: false, error: t("sync.errNetworkPair") };
+    }
     setPendingGroupId(null);
     setPendingSyncPush(false);
     clearCachedActiveSyncCode();
@@ -841,7 +852,10 @@ export interface PushSyncOptions {
   markPendingBeforeFlight?: boolean;
 }
 
-async function executePushSync(opts: PushSyncOptions): Promise<boolean> {
+async function executePushSync(
+  opts: PushSyncOptions,
+  preallocatedEpoch?: number
+): Promise<boolean> {
   const groupId = getSyncGroupId();
   if (!groupId) return false;
 
@@ -853,8 +867,12 @@ async function executePushSync(opts: PushSyncOptions): Promise<boolean> {
     return false;
   }
 
-  const preserveActiveEpoch = Boolean(opts.keepalive && pushInflightCount > 0);
-  const epoch = preserveActiveEpoch ? syncEpoch : ++syncEpoch;
+  const epoch =
+    preallocatedEpoch !== undefined
+      ? preallocatedEpoch
+      : opts.keepalive && pushInflightCount > 0
+      ? syncEpoch
+      : ++syncEpoch;
   pullAbort?.abort();
   pullAbort = null;
 
@@ -926,6 +944,7 @@ async function executePushSync(opts: PushSyncOptions): Promise<boolean> {
       });
     }
   }
+  const pendingSeqAfterMark = pendingPushSeq;
 
   pushInflightCount++;
   try {
@@ -977,7 +996,7 @@ async function executePushSync(opts: PushSyncOptions): Promise<boolean> {
       return false;
     }
 
-    if (getSyncGroupId() !== groupId || (!preserveActiveEpoch && epoch !== syncEpoch)) {
+    if (getSyncGroupId() !== groupId || epoch !== syncEpoch) {
       return false;
     }
     if (effectiveHistoryMode === "merge" && !progressDirty && Array.isArray(data.history)) {
@@ -991,6 +1010,7 @@ async function executePushSync(opts: PushSyncOptions): Promise<boolean> {
     clearSyncPaused();
     if (
       !omittedSavedForKeepalive &&
+      pendingPushSeq === pendingSeqAfterMark &&
       (hadPendingOffline || opts.keepalive || opts.markPendingBeforeFlight)
     ) {
       setPendingSyncPush(false);
@@ -1020,9 +1040,12 @@ export async function pushSyncState(opts: PushSyncOptions): Promise<boolean> {
     return executePushSync(opts);
   }
 
+  const queuedEpoch = ++syncEpoch;
+  pullAbort?.abort();
+  pullAbort = null;
   const next = pushQueueTail.then(
-    () => executePushSync(opts),
-    () => executePushSync(opts)
+    () => executePushSync(opts, queuedEpoch),
+    () => executePushSync(opts, queuedEpoch)
   );
   pushQueueTail = next.catch(() => false);
   return next;

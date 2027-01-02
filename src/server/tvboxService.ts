@@ -1265,7 +1265,7 @@ const VOD_AREA_BUCKET_RULES: Array<[RegExp, RegionBucket]> = [
     "WESTERN",
   ],
   [/泰国/, "TH"],
-  [/印度/, "IN"],
+  [/印度(?!尼西亚)/, "IN"],
   [/俄罗斯|苏联|乌克兰/, "RU"],
 ];
 
@@ -4679,6 +4679,10 @@ export async function resolveStreamsForMedia(params: {
     });
 
     matchedSources.sort((a, b) => {
+      const aOrig = a.audioLang ? 0 : 1;
+      const bOrig = b.audioLang ? 0 : 1;
+      if (aOrig !== bOrig) return bOrig - aOrig;
+
       const aTier = getSourceQualityTier(a.sourceId);
       const bTier = getSourceQualityTier(b.sourceId);
       if (aTier !== bTier) return bTier - aTier;
@@ -4989,6 +4993,10 @@ export async function resolveStreamsForMedia(params: {
       const bSeasons = b.seasons?.length || 1;
       if (aSeasons !== bSeasons) return bSeasons - aSeasons;
     }
+
+    const aOrig = a.audioLang ? 0 : 1;
+    const bOrig = b.audioLang ? 0 : 1;
+    if (aOrig !== bOrig) return bOrig - aOrig;
 
     const aTier = getSourceQualityTier(a.sourceId);
     const bTier = getSourceQualityTier(b.sourceId);

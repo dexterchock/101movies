@@ -435,7 +435,10 @@ export function createDanmakuOverlay(
     }
     if (video.paused || video.ended) {
       stopRaf();
-      renderAtTime(video.currentTime || simTime);
+      const rawVt = video.currentTime || 0;
+      const pauseSec =
+        Math.abs(rawVt - simTime) <= 0.5 ? Math.max(rawVt, simTime) : rawVt;
+      renderAtTime(pauseSec);
       return;
     }
     if (rafId === null) {
@@ -445,7 +448,7 @@ export function createDanmakuOverlay(
     }
   };
 
-  if (enabled) {
+  if (enabled && comments.length > 0) {
     resizeCanvas();
   } else {
     shrinkIdleCanvas();
@@ -453,7 +456,10 @@ export function createDanmakuOverlay(
 
   if (typeof ResizeObserver !== "undefined") {
     resizeObserver = new ResizeObserver(() => {
-      if (!enabled) return;
+      if (!enabled || comments.length === 0) {
+        shrinkIdleCanvas();
+        return;
+      }
       resizeCanvas();
       if (video.paused || video.ended) {
         renderAtTime(video.currentTime || simTime);
@@ -463,7 +469,10 @@ export function createDanmakuOverlay(
   }
 
   const handleResizeOrFs = () => {
-    if (!enabled) return;
+    if (!enabled || comments.length === 0) {
+      shrinkIdleCanvas();
+      return;
+    }
     resizeCanvas();
     if (video.paused || video.ended) {
       renderAtTime(video.currentTime || simTime);

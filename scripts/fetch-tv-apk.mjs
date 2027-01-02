@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,10 +18,26 @@ const APK_URLS = [
   "https://github.com/dexterchock/101movies/releases/download/tv-v1.0.1/101movies-tv.apk",
 ].filter((url, idx, arr) => Boolean(url) && arr.indexOf(url) === idx);
 const DIST_APK = path.join(repoRoot, "dist", "downloads", "101movies-tv.apk");
+const VERSION_MANIFEST = path.join(repoRoot, "public", "downloads", "tv-version.json");
 const LOCAL_FALLBACK_APKS = [
   path.join(repoRoot, "android-tv", "build", "101movies-tv-release.apk"),
   path.join(repoRoot, "android-tv", "build", "101movies-tv.apk"),
 ];
+
+function readExpectedSha256() {
+  try {
+    if (!fs.existsSync(VERSION_MANIFEST)) return null;
+    const raw = JSON.parse(fs.readFileSync(VERSION_MANIFEST, "utf8"));
+    const sha = typeof raw?.sha256 === "string" ? raw.sha256.trim().toLowerCase() : "";
+    return /^[0-9a-f]{64}$/.test(sha) ? sha : null;
+  } catch {
+    return null;
+  }
+}
+
+function sha256Hex(buf) {
+  return crypto.createHash("sha256").update(buf).digest("hex").toLowerCase();
+}
 
 function isValidApkBuffer(buf) {
   return (
@@ -35,6 +52,7 @@ function isValidApkBuffer(buf) {
 
 async function main() {
   fs.mkdirSync(path.dirname(DIST_APK), { recursive: true });
+  const expectedSha256 = readExpectedSha256();
 
   for (const url of APK_URLS) {
     try {
@@ -49,6 +67,12 @@ async function main() {
       const buf = Buffer.from(await res.arrayBuffer());
       if (!isValidApkBuffer(buf)) {
         throw new Error(`Invalid APK payload (${buf.length} bytes)`);
+      }
+      if (expectedSha256) {
+        const actualSha = sha256Hex(buf);
+        if (actualSha !== expectedSha256) {
+          throw new Error(`SHA-256 mismatch (got ${actualSha}, expected ${expectedSha256})`);
+        }
       }
       fs.writeFileSync(DIST_APK, buf);
       console.log(
@@ -65,13 +89,21 @@ async function main() {
   for (const fallbackPath of LOCAL_FALLBACK_APKS) {
     if (fs.existsSync(fallbackPath)) {
       const fallbackBuf = fs.readFileSync(fallbackPath);
-      if (isValidApkBuffer(fallbackBuf)) {
-        fs.writeFileSync(DIST_APK, fallbackBuf);
-        console.log(
-          `[fetch-tv-apk] Copied local fallback -> dist/downloads/101movies-tv.apk (${fallbackBuf.length} bytes)`
-        );
-        return;
+      if (!isValidApkBuffer(fallbackBuf)) continue;
+      if (expectedSha256) {
+        const actualSha = sha256Hex(fallbackBuf);
+        if (actualSha !== expectedSha256) {
+          console.warn(
+            `[fetch-tv-apk] Skipping local fallback ${fallbackPath}: SHA-256 mismatch (got ${actualSha}, expected ${expectedSha256})`
+          );
+          continue;
+        }
       }
+      fs.writeFileSync(DIST_APK, fallbackBuf);
+      console.log(
+        `[fetch-tv-apk] Copied local fallback -> dist/downloads/101movies-tv.apk (${fallbackBuf.length} bytes)`
+      );
+      return;
     }
   }
 

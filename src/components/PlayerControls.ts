@@ -1718,13 +1718,18 @@ export function createPlayerControls(
       if (options.isGuestLocked?.()) return;
       const dur = getDuration();
       if (dur <= 0) return;
-      if (e.code === "ArrowLeft") {
+      const keyCode = e.keyCode || (e as any).which || 0;
+      const isLeft =
+        e.code === "ArrowLeft" || e.key === "ArrowLeft" || e.key === "Left" || keyCode === 37;
+      const isRight =
+        e.code === "ArrowRight" || e.key === "ArrowRight" || e.key === "Right" || keyCode === 39;
+      if (isLeft) {
         e.preventDefault();
         e.stopPropagation();
         video.currentTime = Math.max(0, video.currentTime - 5);
         syncProgressVisual();
         showControls(true);
-      } else if (e.code === "ArrowRight") {
+      } else if (isRight) {
         e.preventDefault();
         e.stopPropagation();
         video.currentTime = Math.min(dur, video.currentTime + 5);
@@ -2045,15 +2050,24 @@ export function createPlayerControls(
     resetPointerState,
     blurControls,
     setSeekPreviewState,
-    isMenuOpen: () => menuOpen || skipMenuOpen,
+    isMenuOpen: () => menuOpen || skipMenuOpen || reactMenuOpen,
     closeMenu: (restoreFocus?: boolean) => {
       closeMenu(restoreFocus);
       closeSkipMenu(restoreFocus);
+      if (reactMenuOpen) closeReactMenu();
     },
     destroy() {
       if (destroyed) return;
       destroyed = true;
       clearControlsTimer();
+      if (skipIntroInvalidTimer) {
+        clearTimeout(skipIntroInvalidTimer);
+        skipIntroInvalidTimer = null;
+      }
+      if (skipOutroInvalidTimer) {
+        clearTimeout(skipOutroInvalidTimer);
+        skipOutroInvalidTimer = null;
+      }
       if (endTimeTimer) {
         clearInterval(endTimeTimer);
         endTimeTimer = null;

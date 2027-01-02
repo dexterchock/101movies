@@ -23,6 +23,13 @@ CREATE TABLE IF NOT EXISTS sync_codes (
   group_id TEXT NOT NULL,
   expires_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS danmu_cache (
+  cache_key TEXT PRIMARY KEY,
+  payload BLOB NOT NULL,
+  comment_count INTEGER NOT NULL DEFAULT 0,
+  expires_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
 `;
 
 export async function createNodeSqliteD1(

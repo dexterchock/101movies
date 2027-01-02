@@ -14,6 +14,7 @@ import {
 } from "./components/WatchPartyUi";
 import { getLang, setLang, t, type I18nKey, type UiLang } from "./i18n";
 import { icons } from "./icons";
+import { buildCacheBustedCurrentUrl, getCurrentBundlePath } from "./api";
 import { initRouter, navigate, remountCurrentRoute } from "./router";
 import { pullSyncState } from "./sync";
 import {
@@ -127,6 +128,7 @@ function getSpatialCandidates(): HTMLElement[] {
     document.querySelector(".episodes-popover") ||
     (npHasFocusable ? npPopover : null) ||
     document.querySelector(".pctrl-react-menu:not([hidden])") ||
+    document.querySelector(".pctrl-skip-menu:not([hidden])") ||
     document.querySelector(".pctrl-menu:not([hidden])") ||
     document;
 
@@ -344,15 +346,6 @@ function attachSpatialNavigation() {
 const BUNDLE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
 let lastBundleCheckAt = Date.now();
 
-function getCurrentBundlePath(): string | null {
-  const scripts = document.querySelectorAll<HTMLScriptElement>("script[src]");
-  for (let i = 0; i < scripts.length; i++) {
-    const m = scripts[i].src.match(/\/assets\/index-[^"'?#]+\.js/);
-    if (m) return m[0];
-  }
-  return null;
-}
-
 async function checkForNewBundle(currentPath: string): Promise<void> {
   if (currentPath.startsWith("/player/") || watchParty.isActive()) return;
   if (typeof navigator !== "undefined" && navigator.onLine === false) return;
@@ -360,16 +353,43 @@ async function checkForNewBundle(currentPath: string): Promise<void> {
   if (!current) return;
   const now = Date.now();
   if (now - lastBundleCheckAt < BUNDLE_CHECK_INTERVAL_MS) return;
-  lastBundleCheckAt = now;
 
   try {
-    const res = await fetch("/", { cache: "no-store" });
+    const res = await fetch(`/?_r=${now}`, { cache: "no-store" });
     if (!res.ok) return;
+    lastBundleCheckAt = Date.now();
     const html = await res.text();
     const m = html.match(/\/assets\/index-[^"'?#]+\.js/);
     if (m && m[0] !== current) {
-      window.location.reload();
+      window.location.replace(buildCacheBustedCurrentUrl());
     }
+  } catch {}
+}
+
+function stripCacheBustParam(): void {
+  if (typeof window === "undefined" || !window.history?.replaceState) return;
+  const rawSearch = window.location.search || "";
+  if (rawSearch.indexOf("_r") === -1) return;
+  const kept: string[] = [];
+  let removed = false;
+  rawSearch
+    .slice(1)
+    .split("&")
+    .forEach((seg) => {
+      if (!seg) return;
+      if (seg === "_r" || seg.indexOf("_r=") === 0) {
+        removed = true;
+        return;
+      }
+      kept.push(seg);
+    });
+  if (!removed) return;
+  const nextUrl =
+    (window.location.pathname || "/") +
+    (kept.length > 0 ? `?${kept.join("&")}` : "") +
+    (window.location.hash || "");
+  try {
+    window.history.replaceState(window.history.state, "", nextUrl);
   } catch {}
 }
 
@@ -377,6 +397,7 @@ function bootstrap() {
   const rootEl = document.getElementById("root");
   if (!rootEl) return;
 
+  stripCacheBustParam();
   // Capture & strip ?party= BEFORE initRouter() writes last_browse_path
   const initParty = captureInitialUrlParams();
   watchParty.setNavigator(navigate);
@@ -613,7 +634,13 @@ function bootstrap() {
     handleViewportSync();
     setTimeout(handleViewportSync, 150);
   });
-  window.addEventListener("pageshow", handleViewportSync);
+  window.addEventListener("pageshow", (e: PageTransitionEvent) => {
+    handleViewportSync();
+    if (e.persisted) {
+      void checkForNewBundle(currentPath);
+      void pullSyncState();
+    }
+  });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
       kickIosStandaloneBlurFix();

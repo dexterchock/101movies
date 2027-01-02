@@ -918,6 +918,7 @@ class WatchPartyController {
   private handoffNotice: WatchPartyHandoffNotice = null;
   private handoffNoticeTimer: ReturnType<typeof setTimeout> | null = null;
   private hostHandoffTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingStateByPeer = new Map<string, WatchPartyHostState>();
 
   private helloAction: TrysteroMessageAction<HelloPayload> | null = null;
   private stateAction: TrysteroMessageAction<WatchPartyHostState> | null = null;
@@ -1398,10 +1399,22 @@ class WatchPartyController {
     this.seekingCooldownUntilMs = 0;
   }
 
+  detachVideoElement(video?: HTMLVideoElement | null): void {
+    if (!video || this.lastGuestVideoEl === video) {
+      this.detachGuestVideoTracking();
+    }
+  }
+
   private resetRoomState(): void {
     this.clearTimers();
     this.clearHoldState(false);
     this.detachGuestVideoTracking();
+    if (this.handoffNoticeTimer !== null) {
+      clearTimeout(this.handoffNoticeTimer);
+      this.handoffNoticeTimer = null;
+    }
+    this.handoffNotice = null;
+    this.pendingStateByPeer.clear();
     if (this.room) {
       try {
         void this.room.leave();
@@ -1769,6 +1782,7 @@ class WatchPartyController {
       this.rejectedPeerIds.delete(peerId);
       this.peersMeta.delete(peerId);
       this.peerReactTimestamps.delete(peerId);
+      this.pendingStateByPeer.delete(peerId);
       const hadPeer = this.peerIds.delete(peerId);
       debugLog("onPeerLeave:", peerId);
 
@@ -1953,6 +1967,22 @@ class WatchPartyController {
           }
           this.syncMetricConnectionState(gen);
           this.emit("host-connected");
+          const bufferedState = this.pendingStateByPeer.get(peerId);
+          if (bufferedState) {
+            this.pendingStateByPeer.delete(peerId);
+            if (
+              bufferedState.seq >= this.lastAcceptedHostSeq ||
+              bufferedState.reason === "snapshot"
+            ) {
+              this.lastAcceptedHostSeq = bufferedState.seq;
+              this.hostState = bufferedState;
+              this.lastNominalHostRate = bufferedState.playbackRate;
+              this.hostDisconnected = false;
+              this.connecting = false;
+              this.handleGuestIncomingState(bufferedState);
+              this.emit("host-state");
+            }
+          }
         }
       }
     });
@@ -1967,10 +1997,16 @@ class WatchPartyController {
 
     this.stateAction.onMessage((raw, { peerId }) => {
       if (gen !== this.activeJoinGen || this.role !== "guest") return;
-      if (this.hostPeerId !== peerId) return;
       const msg = validateHostStatePayload(raw);
       if (!msg) {
         debugLog("Dropped invalid state payload from", peerId);
+        return;
+      }
+      if (this.hostPeerId !== peerId) {
+        // Buffer latest wp-state if it arrived ahead of wp-hello across DataChannels during handoff
+        if (this.hostPeerId === null || this.hostDisconnected) {
+          this.pendingStateByPeer.set(peerId, msg);
+        }
         return;
       }
       if (msg.seq < this.lastAcceptedHostSeq && msg.reason !== "snapshot") {

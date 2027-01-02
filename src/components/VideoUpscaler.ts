@@ -917,9 +917,17 @@ export function createVideoUpscaler(
               } catch {}
             }
           } else {
-            const weights = await loadWeights(
-              `/upscaler/weights/cnn-2x-l-${activeStyle}.json`
-            );
+            let weights: any;
+            try {
+              weights = await loadWeights(
+                `/upscaler/weights/cnn-2x-l-${activeStyle}.json`
+              );
+            } catch (wErr) {
+              try {
+                gl.getExtension("WEBGL_lose_context")?.loseContext();
+              } catch {}
+              throw wErr;
+            }
             if (destroyed || !enabled || seq !== sessionSeq) {
               try {
                 gl.getExtension("WEBGL_lose_context")?.loseContext();

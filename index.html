@@ -39,9 +39,18 @@
               var last = Number(window.sessionStorage ? window.sessionStorage.getItem(k) : 0);
               if (last && Date.now() - last < 15000) return;
               if (window.sessionStorage) window.sessionStorage.setItem(k, String(Date.now()));
-              var sep = window.location.search ? "&" : "?";
+              var qParts = [];
+              if (window.location.search && window.location.search.length > 1) {
+                var rawParts = window.location.search.slice(1).split("&");
+                for (var pi = 0; pi < rawParts.length; pi++) {
+                  var seg = rawParts[pi];
+                  if (!seg || seg === "_r" || seg.indexOf("_r=") === 0) continue;
+                  qParts.push(seg);
+                }
+              }
+              qParts.push("_r=" + Date.now());
               window.location.replace(
-                window.location.pathname + window.location.search + sep + "_r=" + Date.now() + window.location.hash
+                window.location.pathname + "?" + qParts.join("&") + window.location.hash
               );
             }).catch(function () {});
           } catch (e) {}
@@ -207,10 +216,14 @@
           };
           if (sdoAllowed && cat && cat !== "all" && staticSlugs[cat]) {
             var slug = cat === "hk" && isZhLang ? "cn" : cat;
-            var scUrl = sdo + "/charts/" + slug + "-" + t + ".json";
-            try {
-              window.__EARLY_FETCH__[scUrl] = fetch(scUrl, { credentials: "omit" });
-            } catch (e) {}
+            if (!hasFreshCache("static_chart:" + slug + "-" + t)) {
+              var scUrl = sdo + "/charts/" + slug + "-" + t + ".json";
+              try {
+                var scReq = fetch(scUrl, { credentials: "omit" });
+                scReq.catch(function () {});
+                window.__EARLY_FETCH__[scUrl] = scReq;
+              } catch (e) {}
+            }
           } else {
             var r = resolveGenre(t, cat);
             var q = r && r !== "all" ? "?genre=" + encodeURIComponent(r) + "&v=8" : "?v=8";

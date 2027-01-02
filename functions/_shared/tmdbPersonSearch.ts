@@ -425,29 +425,37 @@ export async function fetchPersonCombinedCredits(
     try {
       const hit: Response | undefined = await cache.match(cacheReq);
       if (hit) {
+        const isPartialHit = hit.headers.get("X-Partial") === "1";
         const parsed = (await hit.json()) as CompactPersonCredits;
         if (parsed && Array.isArray(parsed.cast) && Array.isArray(parsed.crew)) {
-          setBoundedCache(
-            personCreditsMemCache,
-            personId,
-            { credits: parsed, expiresAt: Date.now() + PERSON_CREDITS_MEM_TTL_MS },
-            150
-          );
+          if (!isPartialHit) {
+            setBoundedCache(
+              personCreditsMemCache,
+              personId,
+              { credits: parsed, expiresAt: Date.now() + PERSON_CREDITS_MEM_TTL_MS },
+              150
+            );
+          }
           return { credits: parsed, subrequestsUsed: 0 };
         }
       }
     } catch {}
   }
 
+  const fetchCreditsJson = async (lang: string) => {
+    const r = await fetch(
+      `${TMDB_BASE_URL}/person/${personId}/combined_credits?language=${lang}&api_key=${apiKey}`,
+      { signal: AbortSignal.timeout(4500) }
+    );
+    if (!r.ok) {
+      await r.body?.cancel().catch(() => {});
+      throw new Error(`HTTP ${r.status}`);
+    }
+    return r.json();
+  };
   const [enRes, zhRes] = await Promise.allSettled<any>([
-    fetch(
-      `${TMDB_BASE_URL}/person/${personId}/combined_credits?language=en-US&api_key=${apiKey}`,
-      { signal: AbortSignal.timeout(4500) }
-    ).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))),
-    fetch(
-      `${TMDB_BASE_URL}/person/${personId}/combined_credits?language=zh-CN&api_key=${apiKey}`,
-      { signal: AbortSignal.timeout(4500) }
-    ).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))),
+    fetchCreditsJson("en-US"),
+    fetchCreditsJson("zh-CN"),
   ]);
 
   const enData =
@@ -514,6 +522,7 @@ export async function fetchPersonCombinedCredits(
           headers: {
             "Content-Type": "application/json; charset=utf-8",
             "Cache-Control": `public, max-age=${edgeTtl}`,
+            ...(isComplete ? {} : { "X-Partial": "1" }),
           },
         })
       );

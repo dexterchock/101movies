@@ -6,7 +6,7 @@ import { mount as mountRankings } from "./pages/Rankings";
 import { mount as mountSearch } from "./pages/Search";
 import { mount as mountSimilar } from "./pages/Similar";
 import { mount as mountWatchLater } from "./pages/WatchLater";
-import { isStaticDataEnabled } from "./siteConfig";
+import { SITE_DOMAIN, isStaticDataEnabled } from "./siteConfig";
 
 export interface NavigateOptions {
   replace?: boolean;
@@ -110,7 +110,7 @@ function syncRobotsMeta(pathname: string) {
   const allowIndex =
     pathname === "/" &&
     !window.location.search &&
-    window.location.hostname === "101movies.cc";
+    window.location.hostname === SITE_DOMAIN;
   robotsMeta.setAttribute(
     "content",
     allowIndex ? "index, nofollow" : "noindex, nofollow, noarchive"

@@ -1,5 +1,7 @@
 import {
   api,
+  isProxyAuthExpiring,
+  parseProxyAuthExp,
   prewarmStreamManifests,
 } from "../api";
 import { SITE_ORIGIN, isStaticDataEnabled } from "../siteConfig";
@@ -10,6 +12,7 @@ import {
 } from "../components/DanmakuOverlay";
 import {
   createHlsPlayer,
+  hasStandardMSE,
   HlsPlayerController,
   preloadHlsLibrary,
 } from "../components/HlsPlayer";
@@ -417,9 +420,28 @@ export function mount(
   let resolving = !cachedVod;
 
   function rebuildSourcesList() {
+    const hadManual = sources.length > 0 && Boolean(sources[0]?.isManual);
     sources = manualOverrideSource
       ? [manualOverrideSource, ...defaultSources]
       : [...defaultSources];
+    const hasManual = Boolean(manualOverrideSource);
+    if (!hadManual && hasManual) {
+      const shifted = new Set<number>();
+      triedServerIndices.forEach((idx) => shifted.add(idx + 1));
+      triedServerIndices = shifted;
+      if (failoverStartServerIndex >= 0) {
+        failoverStartServerIndex += 1;
+      }
+    } else if (hadManual && !hasManual) {
+      const shifted = new Set<number>();
+      triedServerIndices.forEach((idx) => {
+        if (idx > 0) shifted.add(idx - 1);
+      });
+      triedServerIndices = shifted;
+      if (failoverStartServerIndex > 0) {
+        failoverStartServerIndex -= 1;
+      }
+    }
   }
 
   function getPreferredDefaultServerIndex(): number {
@@ -428,6 +450,10 @@ export function mount(
         (s) => s.sourceId === savedProgress!.sourceId
       );
       if (idx >= 0) return idx;
+    }
+    if (!hasStandardMSE() && sources.length > 0) {
+      const proxyFriendlyIdx = sources.findIndex((s) => !s.directManifest);
+      if (proxyFriendlyIdx >= 0) return proxyFriendlyIdx;
     }
     return 0;
   }
@@ -518,7 +544,90 @@ export function mount(
   let lastPersistedPlaybackKey = "";
   let lastPersistedPlaybackTime = -1;
   let renderedHeroKey = "";
-  let backdropLoaded = false;
+  let backdropLoadedUrl = "";
+  let heroRenderGen = 0;
+  let recRenderAbort: AbortController | null = null;
+  const proxyAuthRefreshAttempted = new Map<string, number>();
+
+  const REC_RAIL_MQ =
+    "(min-width: 1024px) and (min-height: 540px) and (hover: hover) and (pointer: fine)";
+
+  function isDesktopRecRailVisible(): boolean {
+    if (typeof window === "undefined") return false;
+    if (document.documentElement.classList.contains("no-focus-visible")) {
+      return false;
+    }
+    return Boolean(window.matchMedia && window.matchMedia(REC_RAIL_MQ).matches);
+  }
+
+  if (typeof window !== "undefined" && window.matchMedia) {
+    const recMq = window.matchMedia(REC_RAIL_MQ);
+    const onRecMqChange = () => {
+      if (!signal.aborted && staticRecsEnabled) {
+        syncSimilarUi();
+      }
+    };
+    if (typeof recMq.addEventListener === "function") {
+      recMq.addEventListener("change", onRecMqChange, { signal });
+    } else if (typeof (recMq as any).addListener === "function") {
+      (recMq as any).addListener(onRecMqChange);
+      signal.addEventListener(
+        "abort",
+        () => {
+          try {
+            (recMq as any).removeListener(onRecMqChange);
+          } catch {}
+        },
+        { once: true }
+      );
+    }
+  }
+
+  function getEpisodeProxyAuthKey(
+    sourceId: string | undefined,
+    seasonNum: number | undefined,
+    epIdx: number
+  ): string {
+    return `${sourceId || "src"}:s${seasonNum ?? 0}:e${epIdx}`;
+  }
+
+  function maybeRefreshExpiredProxyAuth(
+    source: ResolvedStreamSource | undefined,
+    seasonNum: number | undefined,
+    epIdx: number,
+    ep: VodEpisode | undefined
+  ): boolean {
+    if (!ep?.proxyAuth || !isProxyAuthExpiring(ep.proxyAuth, 300)) {
+      return false;
+    }
+    const curExp = parseProxyAuthExp(ep.proxyAuth);
+    const key = getEpisodeProxyAuthKey(source?.sourceId, seasonNum, epIdx);
+    if (proxyAuthRefreshAttempted.get(key) === curExp) {
+      return false;
+    }
+    proxyAuthRefreshAttempted.set(key, curExp);
+    refreshSourcesAndRetry();
+    return true;
+  }
+
+  const handlePlayerVisibilityResume = () => {
+    if (signal.aborted || document.visibilityState !== "visible") return;
+    const derived = getDerivedState();
+    const ep = derived.activeEpisodeObj;
+    if (ep?.proxyAuth && isProxyAuthExpiring(ep.proxyAuth, 300)) {
+      api.evictVodResolveCache(type, id);
+    }
+  };
+  document.addEventListener("visibilitychange", handlePlayerVisibilityResume, {
+    signal,
+  });
+  window.addEventListener(
+    "pageshow",
+    (e: PageTransitionEvent) => {
+      if (e.persisted) handlePlayerVisibilityResume();
+    },
+    { signal }
+  );
 
   // Build static outer shell
   const root = document.createElement("div");
@@ -1321,6 +1430,8 @@ export function mount(
 
     const alreadyLoadedSrvIdx = findBestServerForSeason(targetSeasonNum);
     if (alreadyLoadedSrvIdx >= 0) {
+      loadSeasonSeq++;
+      loadingSeasonNum = null;
       viewedServerIndex =
         activeServerIndex !== null && alreadyLoadedSrvIdx === activeServerIndex
           ? null
@@ -2478,6 +2589,17 @@ export function mount(
     initialSeekTime = seekTime;
     currentVideoTime = seekTime;
     isPlaying = true;
+    if (
+      !skipPersistAndBroadcast &&
+      maybeRefreshExpiredProxyAuth(
+        targetServer,
+        seasonGroup?.seasonNumber,
+        clampedEpIdx,
+        epObj
+      )
+    ) {
+      return;
+    }
 
     const manualPickMeta = targetServer.isManual
       ? {
@@ -2817,6 +2939,16 @@ export function mount(
     const currentSeasonNum = derived.currentSeasonGroup?.seasonNumber;
     const currentEpLabel = derived.activeEpisodeObj?.name;
     const currentAudioLang = derived.activeServer?.audioLang;
+    if (
+      maybeRefreshExpiredProxyAuth(
+        derived.activeServer || undefined,
+        currentSeasonNum,
+        derived.activeEpisodeIndexClamped,
+        derived.activeEpisodeObj || undefined
+      )
+    ) {
+      return;
+    }
     if (watchParty.isGuest()) {
       const hs = watchParty.getHostState();
       if (hs?.media?.sourceId && derived.activeServer?.sourceId === hs.media.sourceId) {
@@ -2847,6 +2979,10 @@ export function mount(
         const pages = buildServerPages(sources, serverBarWidth, detectedQualities);
         serverPage = findPageForSourceIndex(pages, candidateIdx);
         const liveTime = hlsController?.getEffectivePlaybackTime() || currentVideoTime;
+        const guestHostState = watchParty.isGuest() ? watchParty.getHostState() : null;
+        if (guestHostState) {
+          pendingInitialPaused = !guestHostState.playing || Boolean(guestHostState.hold);
+        }
         startPlaybackWithProgress(
           candidateIdx,
           compat.seasonIdx,
@@ -2856,6 +2992,10 @@ export function mount(
           undefined,
           watchParty.isGuest()
         );
+        if (guestHostState?.hold && guestHostState.holdSeq && hlsController) {
+          hlsController.setSyncHoldBanner(true);
+          attachGuestReadyWaiter(guestHostState.holdSeq, guestHostState.currentTime);
+        }
         return;
       }
     }
@@ -2918,6 +3058,10 @@ export function mount(
         targetEpLabel,
         targetEpIdx
       );
+      const guestHostState = watchParty.isGuest() ? watchParty.getHostState() : null;
+      if (guestHostState) {
+        pendingInitialPaused = !guestHostState.playing || Boolean(guestHostState.hold);
+      }
       startPlaybackWithProgress(
         retrySrv,
         nextSeasonIdx,
@@ -2927,6 +3071,10 @@ export function mount(
         undefined,
         watchParty.isGuest()
       );
+      if (guestHostState?.hold && guestHostState.holdSeq && hlsController) {
+        hlsController.setSyncHoldBanner(true);
+        attachGuestReadyWaiter(guestHostState.holdSeq, guestHostState.currentTime);
+      }
     };
 
     const refreshPromise: Promise<void> =
@@ -2971,7 +3119,7 @@ export function mount(
                 );
                 if (!hasSeason) {
                   const seasonRes = await api
-                    .resolveVodSeason(id, targetSeasonNum, signal)
+                    .resolveVodSeason(id, targetSeasonNum, signal, true)
                     .catch(() => null);
                   if (!signal.aborted && myRetrySeq === retrySeq && seasonRes?.sources?.length) {
                     const baseId = (sid: string) =>
@@ -3351,6 +3499,7 @@ export function mount(
       }
       abortDanmakuFetch();
       if (hlsController) {
+        watchParty.detachVideoElement(hlsController.getVideoElement());
         hlsController.setSyncHoldBanner(false);
         hlsController.destroy();
         hlsController = null;
@@ -3452,11 +3601,9 @@ export function mount(
             }
           }
           if (shouldRestart) {
-            if (Number.isFinite(initialSeekTime)) {
-              try {
-                v.currentTime = Math.max(0, initialSeekTime);
-              } catch {}
-            }
+            hlsController.restartFrom(
+              Number.isFinite(initialSeekTime) ? Math.max(0, initialSeekTime) : 0
+            );
             if (!initPaused && v.paused && !watchParty.isGuest()) {
               safePlay(v);
             }
@@ -3466,6 +3613,7 @@ export function mount(
         return;
       }
       if (hlsController) {
+        watchParty.detachVideoElement(hlsController.getVideoElement());
         hlsController.destroy();
         hlsController = null;
       }
@@ -3485,6 +3633,7 @@ export function mount(
       hlsController = createHlsPlayer(videoWrap, {
         src: derived.activeStreamUrl,
         proxyAuth: derived.activeEpisodeObj?.proxyAuth,
+        directManifest: Boolean(derived.activeServer?.directManifest),
         initialTime: initialSeekTime,
         initialPaused: initPaused,
         isAnimation: isAnimationTitle(details),
@@ -3591,6 +3740,7 @@ export function mount(
     abortDanmakuFetch();
     clearHostVideoListeners();
     if (hlsController) {
+      watchParty.detachVideoElement(hlsController.getVideoElement());
       hlsController.destroy();
       hlsController = null;
       currentPlayedUrl = "";
@@ -3624,15 +3774,15 @@ export function mount(
         : "player-info";
       infoSkel.innerHTML = `
         <div class="player-info-main animate-pulse">
-          <div style="height:40px;width:min(420px,75%);border-radius:12px;background:rgba(255,255,255,0.06);margin-bottom:14px"></div>
-          <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px">
+          <div class="player-skel-title"></div>
+          <div class="player-skel-meta-row">
             <div style="height:18px;width:48px;border-radius:6px;background:rgba(255,255,255,0.05)"></div>
             <div style="height:18px;width:32px;border-radius:6px;background:rgba(255,255,255,0.05)"></div>
             <div style="height:18px;width:56px;border-radius:6px;background:rgba(255,255,255,0.05)"></div>
             <div style="height:18px;width:112px;border-radius:6px;background:rgba(255,255,255,0.05)"></div>
             <div style="height:18px;width:220px;border-radius:6px;background:rgba(255,255,255,0.05)"></div>
           </div>
-          <div style="display:flex;flex-direction:column;gap:8px;max-width:48rem">
+          <div class="player-skel-overview">
             <div style="height:16px;width:100%;border-radius:6px;background:rgba(255,255,255,0.05)"></div>
             <div style="height:16px;width:66%;border-radius:6px;background:rgba(255,255,255,0.05)"></div>
           </div>
@@ -3767,8 +3917,10 @@ export function mount(
     hero.className = "player-hero";
 
     if (backdropUrl) {
+      const myHeroGen = ++heroRenderGen;
+      const isBackdropAlreadyLoaded = backdropLoadedUrl === backdropUrl;
       let pulseBg: HTMLDivElement | null = null;
-      if (!backdropLoaded) {
+      if (!isBackdropAlreadyLoaded) {
         pulseBg = document.createElement("div");
         pulseBg.className = "animate-pulse";
         pulseBg.style.cssText =
@@ -3784,28 +3936,44 @@ export function mount(
         ambientImg.setAttribute("aria-hidden", "true");
         ambientImg.referrerPolicy = "no-referrer";
         ambientImg.decoding = "async";
-        ambientImg.className = backdropLoaded
+        ambientImg.className = isBackdropAlreadyLoaded
           ? "player-backdrop-ambient is-loaded"
           : "player-backdrop-ambient";
+        ambientImg.addEventListener(
+          "error",
+          () => {
+            if (signal.aborted || myHeroGen !== heroRenderGen) return;
+            ambientImg?.remove();
+            ambientImg = null;
+          },
+          { signal }
+        );
         hero.appendChild(ambientImg);
       }
 
       const img = document.createElement("img");
-      img.alt = primaryTitle;
+      img.alt = "";
+      img.setAttribute("aria-hidden", "true");
       img.referrerPolicy = "no-referrer";
       img.decoding = "async";
       img.setAttribute("fetchpriority", "high");
       img.className = [
         "player-backdrop",
         hasWideBackdrop ? "" : "player-backdrop--poster",
-        backdropLoaded ? "is-loaded" : "",
+        isBackdropAlreadyLoaded ? "is-loaded" : "",
       ]
         .filter(Boolean)
         .join(" ");
 
-      let retriedHttpBackdrop = initialBackdropOrigin.indexOf("http://") === 0;
+      let activeBackdropOrigin = initialBackdropOrigin;
+      let retriedHttpBackdrop = activeBackdropOrigin.indexOf("http://") === 0;
+      let backdropTier: "original" | "w1280" | "poster" = "original";
+      const heroPosterPath = details.poster_path;
       const markLoaded = () => {
-        backdropLoaded = true;
+        if (signal.aborted || myHeroGen !== heroRenderGen || !img.isConnected) {
+          return;
+        }
+        backdropLoadedUrl = img.currentSrc || img.src || backdropUrl;
         img.classList.add("is-loaded");
         ambientImg?.classList.add("is-loaded");
         pulseBg?.remove();
@@ -3814,6 +3982,9 @@ export function mount(
       img.addEventListener(
         "load",
         () => {
+          if (signal.aborted || myHeroGen !== heroRenderGen || !img.isConnected) {
+            return;
+          }
           if (retriedHttpBackdrop) {
             markPreferHttpTmdbImages();
           }
@@ -3824,23 +3995,56 @@ export function mount(
       img.addEventListener(
         "error",
         () => {
+          if (signal.aborted || myHeroGen !== heroRenderGen || !img.isConnected) {
+            return;
+          }
           if (!retriedHttpBackdrop && isLegacyAndroidCertEnvironment() && backdropPath) {
             retriedHttpBackdrop = true;
+            activeBackdropOrigin = "http://image.tmdb.org";
             if (ambientImg) {
               ambientImg.src = `http://image.tmdb.org/t/p/w342${backdropPath}`;
             }
-            img.src = `http://image.tmdb.org/t/p/original${backdropPath}`;
+            const tierPath =
+              backdropTier === "poster" && heroPosterPath
+                ? `/t/p/w500${heroPosterPath}`
+                : backdropTier === "w1280"
+                ? `/t/p/w1280${backdropPath}`
+                : `/t/p/original${backdropPath}`;
+            img.src = `http://image.tmdb.org${tierPath}`;
             return;
           }
-          markLoaded();
+          if (backdropTier === "original" && backdropPath) {
+            backdropTier = "w1280";
+            retriedHttpBackdrop = activeBackdropOrigin.indexOf("http://") === 0;
+            img.src = `${activeBackdropOrigin}/t/p/w1280${backdropPath}`;
+            return;
+          }
+          if (
+            backdropTier === "w1280" &&
+            hasWideBackdrop &&
+            heroPosterPath
+          ) {
+            backdropTier = "poster";
+            retriedHttpBackdrop = activeBackdropOrigin.indexOf("http://") === 0;
+            img.classList.add("player-backdrop--poster");
+            img.src = `${activeBackdropOrigin}/t/p/w500${heroPosterPath}`;
+            return;
+          }
+          // All fallback tiers failed: remove broken <img> cleanly (no icon, no alt bleed)
+          backdropLoadedUrl = "";
+          img.remove();
+          ambientImg?.remove();
+          ambientImg = null;
+          pulseBg?.remove();
+          pulseBg = null;
         },
         { signal }
       );
       img.src = backdropUrl;
+      hero.appendChild(img);
       if (img.complete && img.naturalWidth > 0) {
         markLoaded();
       }
-      hero.appendChild(img);
     } else if (!allowPosterFallback) {
       const pulseBg = document.createElement("div");
       pulseBg.className = "animate-pulse";
@@ -4004,12 +4208,25 @@ export function mount(
       : englishTitle || rawTitle || chineseTitle || "";
   }
 
+  function navigateLeavingGuestIfNeeded(targetPath: string): void {
+    if (watchParty.isGuest()) {
+      activeGuestLeaveModal?.destroy();
+      activeGuestLeaveModal = openGuestLeaveConfirmModal(() => {
+        activeGuestLeaveModal = null;
+        watchParty.leaveRoom();
+        navigate(targetPath);
+      });
+      return;
+    }
+    navigate(targetPath);
+  }
+
   function openSimilarPage(): void {
     const srcTitle = getCurrentSourceTitle();
     if (srcTitle) {
       api.rememberSimilarSourceTitle(type, id, srcTitle);
     }
-    navigate(`/similar/${type}/${id}`);
+    navigateLeavingGuestIfNeeded(`/similar/${type}/${id}`);
   }
 
   function syncSimilarUi(
@@ -4050,10 +4267,29 @@ export function mount(
       if (span) span.textContent = t("player.similar");
     }
 
+    const recList = recRail.querySelector<HTMLElement>(".player-rec-list");
+    if (!isDesktopRecRailVisible()) {
+      if (recRenderAbort) {
+        recRenderAbort.abort();
+        recRenderAbort = null;
+      }
+      if (recList && recList.childElementCount > 0) {
+        recList.replaceChildren();
+      }
+      renderedRecKey = "";
+      recRail.hidden = true;
+      recRail.classList.remove("is-visible");
+      return;
+    }
+
     const topFour = similarItems.slice(0, 4);
     const nextRecKey = `${getLang()}|${topFour.map((r) => r.id).join(",")}`;
-    const recList = recRail.querySelector<HTMLElement>(".player-rec-list");
     if (recList && renderedRecKey !== nextRecKey) {
+      if (recRenderAbort) {
+        recRenderAbort.abort();
+      }
+      recRenderAbort = new AbortController();
+      const recSignal = recRenderAbort.signal;
       renderedRecKey = nextRecKey;
       const frag = document.createDocumentFragment();
       const tmdbOrigin = getTmdbImageOrigin();
@@ -4099,7 +4335,7 @@ export function mount(
               img.remove();
               renderRecFallback();
             },
-            { once: true, signal }
+            { once: true, signal: recSignal }
           );
           card.appendChild(img);
         } else {
@@ -4118,11 +4354,11 @@ export function mount(
 
         let intentTimer: ReturnType<typeof setTimeout> | null = null;
         const schedulePrefetch = () => {
-          if (signal.aborted) return;
+          if (signal.aborted || recSignal.aborted) return;
           if (intentTimer !== null) clearTimeout(intentTimer);
           intentTimer = setTimeout(() => {
             intentTimer = null;
-            if (signal.aborted || !card.isConnected) return;
+            if (signal.aborted || recSignal.aborted || !card.isConnected) return;
             api.prefetchMediaDetails(recType, String(rec.id));
           }, 450);
         };
@@ -4132,8 +4368,8 @@ export function mount(
             intentTimer = null;
           }
         };
-        card.addEventListener("mouseenter", schedulePrefetch, { signal });
-        card.addEventListener("focus", schedulePrefetch, { signal });
+        card.addEventListener("mouseenter", schedulePrefetch, { signal: recSignal });
+        card.addEventListener("focus", schedulePrefetch, { signal: recSignal });
         card.addEventListener(
           "pointerdown",
           (e: PointerEvent) => {
@@ -4142,11 +4378,24 @@ export function mount(
             api.prefetchMediaIntent(recType, String(rec.id));
             void preloadHlsLibrary();
           },
-          { signal }
+          { signal: recSignal }
         );
-        card.addEventListener("mouseleave", cancelPrefetch, { signal });
-        card.addEventListener("blur", cancelPrefetch, { signal });
-        signal.addEventListener("abort", cancelPrefetch, { once: true });
+        card.addEventListener(
+          "click",
+          (e: MouseEvent) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+              return;
+            }
+            if (watchParty.isGuest()) {
+              e.preventDefault();
+              navigateLeavingGuestIfNeeded(`/player/${recType}/${rec.id}`);
+            }
+          },
+          { signal: recSignal }
+        );
+        card.addEventListener("mouseleave", cancelPrefetch, { signal: recSignal });
+        card.addEventListener("blur", cancelPrefetch, { signal: recSignal });
+        recSignal.addEventListener("abort", cancelPrefetch, { once: true });
 
         frag.appendChild(card);
       });
@@ -4201,7 +4450,7 @@ export function mount(
       active && serverBarEl.contains(active) ? active.dataset.serverNav : undefined;
 
     if (detailsUnavailable && !details) {
-      serverBarEl.replaceChildren();
+      actionsRightEl.replaceChildren();
       return;
     }
 
@@ -4561,7 +4810,7 @@ export function mount(
     popoverWrapRef = null;
 
     if (detailsUnavailable && !details) {
-      serverBarEl.replaceChildren();
+      actionsRightEl.replaceChildren();
       return;
     }
 
@@ -4974,6 +5223,8 @@ export function mount(
                   return;
                 }
                 selectedUnloadedSeasonNum = null;
+                loadSeasonSeq++;
+                loadingSeasonNum = null;
                 viewedSeasonIndex = matchedIdx >= 0 ? matchedIdx : 0;
                 renderActionsRight();
               });
@@ -5535,7 +5786,12 @@ export function mount(
       ac.abort();
       resizeObserver?.disconnect();
       resizeObserver = null;
+      if (recRenderAbort) {
+        recRenderAbort.abort();
+        recRenderAbort = null;
+      }
       if (hlsController) {
+        watchParty.detachVideoElement(hlsController.getVideoElement());
         hlsController.destroy();
         hlsController = null;
       }

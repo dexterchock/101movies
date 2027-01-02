@@ -23,7 +23,7 @@ export const onRequestGet: PagesFunction<SyncEnv> = async (context) => {
     const result = await handleGetSyncState(syncEnv, groupId, since);
     return Response.json(result.body, {
       status: result.status,
-      headers: { "Cache-Control": "no-store" },
+      headers: { "Cache-Control": "no-store", "Cloudflare-CDN-Cache-Control": "no-store" },
     });
   } catch (err: any) {
     console.error("Failed to fetch sync state:", err);
@@ -34,7 +34,7 @@ export const onRequestGet: PagesFunction<SyncEnv> = async (context) => {
         error: "Failed to load sync state",
         ...(status === 503 || status === 429 ? { syncUnavailable: true } : {}),
       },
-      { status, headers: { "Cache-Control": "no-store" } }
+      { status, headers: { "Cache-Control": "no-store", "Cloudflare-CDN-Cache-Control": "no-store" } }
     );
   }
 };
@@ -46,7 +46,7 @@ export const onRequestPost: PagesFunction<SyncEnv> = async (context) => {
     if (parsedBody.ok === false) {
       return Response.json(
         { ok: false, error: parsedBody.error },
-        { status: parsedBody.status, headers: { "Cache-Control": "no-store" } }
+        { status: parsedBody.status, headers: { "Cache-Control": "no-store", "Cloudflare-CDN-Cache-Control": "no-store" } }
       );
     }
     const body = parsedBody.body;
@@ -58,7 +58,7 @@ export const onRequestPost: PagesFunction<SyncEnv> = async (context) => {
     const result = await handleUpdateSyncState(syncEnv, body, headerGroupId);
     return Response.json(result.body, {
       status: result.status,
-      headers: { "Cache-Control": "no-store" },
+      headers: { "Cache-Control": "no-store", "Cloudflare-CDN-Cache-Control": "no-store" },
     });
   } catch (err: any) {
     console.error("Failed to update sync state:", err);
@@ -69,7 +69,7 @@ export const onRequestPost: PagesFunction<SyncEnv> = async (context) => {
         error: "Failed to update sync state",
         ...(status === 503 || status === 429 ? { syncUnavailable: true } : {}),
       },
-      { status, headers: { "Cache-Control": "no-store" } }
+      { status, headers: { "Cache-Control": "no-store", "Cloudflare-CDN-Cache-Control": "no-store" } }
     );
   }
 };

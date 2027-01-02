@@ -50,6 +50,7 @@ export function setConfiguredVodSites(sites: VodSite[]): void {
         : 1;
     const enabled = rawSite.enabled !== false;
     const fastProbe = rawSite.fastProbe === true;
+    const proxyBlocked = rawSite.proxyBlocked === true;
     const serverNumber =
       typeof rawSite.serverNumber === "number" &&
       Number.isFinite(rawSite.serverNumber) &&
@@ -65,6 +66,7 @@ export function setConfiguredVodSites(sites: VodSite[]): void {
       enabled,
       tier,
       fastProbe,
+      ...(proxyBlocked ? { proxyBlocked: true } : {}),
       serverNumber,
     });
     tiers[id] = tier;
@@ -1387,6 +1389,8 @@ export interface RawSiteBatch {
   keyword: string;
   list: any[];
   latencyMs: number;
+  subrequestsUsed?: number;
+  failed?: boolean;
 }
 
 interface CrossSiteDoubanConsensus {
@@ -3296,6 +3300,7 @@ function assembleSourcesFromRawBatch(params: {
             ? String(primaryCand.item.vod_pic)
             : undefined,
           ...(doubanId ? { doubanId } : {}),
+          ...(site.proxyBlocked ? { directManifest: true } : {}),
           latencyMs,
           quality: tvQuality,
           playGroups: [],
@@ -3334,6 +3339,7 @@ function assembleSourcesFromRawBatch(params: {
           ? String(bestCandidate.item.vod_pic)
           : undefined,
         ...(movieDoubanId ? { doubanId: movieDoubanId } : {}),
+        ...(site.proxyBlocked ? { directManifest: true } : {}),
         latencyMs,
         quality: movieQuality,
         playGroups: [],
@@ -3531,7 +3537,8 @@ export async function getTmdbCandidateMetadata(
   type: "movie" | "tv",
   tmdbId: string,
   tmdbApiKey?: string,
-  hintItem?: any
+  hintItem?: any,
+  waitUntil?: (promise: Promise<unknown>) => void
 ): Promise<TmdbCandidateMetadata> {
   const cacheKey = `${type}:${tmdbId}`;
   const cached = tmdbMetadataCache.get(cacheKey);
@@ -3648,7 +3655,9 @@ export async function getTmdbCandidateMetadata(
         `https://api.themoviedb.org/3/${type}/${tmdbId}?language=zh-CN&append_to_response=translations,alternative_titles&api_key=${tmdbApiKey}`,
         { signal: AbortSignal.timeout(4000) }
       );
-      if (res.ok) {
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
+      } else {
         const d: any = await res.json();
         const zhTitle = d.title || d.name;
         const origTitle = d.original_title || d.original_name;
@@ -3846,7 +3855,7 @@ export async function getTmdbCandidateMetadata(
   }
 
   if (edgeCache && edgeCacheReq && candidateTitles.length > 0) {
-    edgeCache
+    const putPromise = edgeCache
       .put(
         edgeCacheReq,
         new Response(JSON.stringify(meta), {
@@ -3858,6 +3867,11 @@ export async function getTmdbCandidateMetadata(
         })
       )
       .catch(() => {});
+    if (waitUntil) {
+      try {
+        waitUntil(putPromise);
+      } catch {}
+    }
   }
 
   return meta;
@@ -4235,6 +4249,7 @@ function assembleSeasonSourcesFromBatches(params: {
         vodRemarks: primary.item.vod_remarks ? String(primary.item.vod_remarks) : undefined,
         vodPic: primary.item.vod_pic ? String(primary.item.vod_pic) : undefined,
         ...(doubanId ? { doubanId } : {}),
+        ...(batch.site.proxyBlocked ? { directManifest: true } : {}),
         latencyMs: batch.latencyMs,
         quality: seasonQuality,
         playGroups: [],
@@ -4366,6 +4381,7 @@ function assembleRawPickerSources(params: {
         vodRemarks: vodRemarks || undefined,
         vodPic: item.vod_pic ? String(item.vod_pic) : undefined,
         ...(doubanId ? { doubanId } : {}),
+        ...(batch.site.proxyBlocked ? { directManifest: true } : {}),
         latencyMs: batch.latencyMs,
         quality: rawQuality,
         playGroups: [],
@@ -4467,7 +4483,13 @@ export async function resolveStreamsForMedia(params: {
     }
   }
 
-  const meta = await getTmdbCandidateMetadata(type, tmdbId, tmdbApiKey);
+  const meta = await getTmdbCandidateMetadata(
+    type,
+    tmdbId,
+    tmdbApiKey,
+    undefined,
+    waitUntil
+  );
   const candidateTitles = [...meta.candidateTitles];
   const primaryTitles =
     Array.isArray(meta.primaryTitles) && meta.primaryTitles.length > 0
@@ -4744,14 +4766,27 @@ export async function resolveStreamsForMedia(params: {
           (s) => (idsBySite.get(s.id)?.length || 0) > 0
         );
         if (catalogSites.length > 0) {
-          vodSubrequestsUsed += catalogSites.length;
           const idBatches = await catalogHooks.fetchBatchesByIds(
             catalogSites,
             idsBySite,
             4000
           );
+          const seenBatchSites = new Set<string>();
           for (const b of idBatches) {
+            seenBatchSites.add(b.site.id);
+            vodSubrequestsUsed += b.subrequestsUsed ?? 1;
+            if (b.failed) {
+              hadUpstreamErrors = true;
+              recordSiteFailure(b.site.id);
+              continue;
+            }
+            recordSiteSuccess(b.site.id);
             mergeSiteBatch(b);
+          }
+          for (const cs of catalogSites) {
+            if (!seenBatchSites.has(cs.id)) {
+              vodSubrequestsUsed += 1;
+            }
           }
         }
       }
@@ -5229,7 +5264,10 @@ export async function resolveFallbackParentTitlesFromVod(
         signal: AbortSignal.timeout(2200),
       }
     );
-    if (!res.ok) return [];
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return [];
+    }
     const data: any = await res.json();
     const list = Array.isArray(data?.list) ? data.list : [];
     if (list.length === 0) return [];

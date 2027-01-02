@@ -142,23 +142,50 @@ function clearSyncPaused(): void {
   } catch {}
 }
 
-export function hasPendingSyncPush(): boolean {
-  if (typeof window === "undefined") return false;
+interface PendingSyncModes {
+  h?: "merge" | "replace";
+  s?: "merge" | "replace";
+}
+
+function getPendingSyncModes(): PendingSyncModes | null {
+  if (typeof window === "undefined") return null;
   try {
-    return localStorage.getItem(SYNC_PENDING_PUSH_KEY) === "1";
+    const raw = localStorage.getItem(SYNC_PENDING_PUSH_KEY);
+    if (!raw) return null;
+    if (raw === "1") return { h: "merge", s: "merge" };
+    const parsed = JSON.parse(raw) as PendingSyncModes | null;
+    if (parsed && typeof parsed === "object") {
+      return {
+        h: parsed.h === "replace" ? "replace" : parsed.h === "merge" ? "merge" : undefined,
+        s: parsed.s === "replace" ? "replace" : parsed.s === "merge" ? "merge" : undefined,
+      };
+    }
+    return { h: "merge", s: "merge" };
   } catch {
-    return false;
+    return null;
   }
 }
 
-function setPendingSyncPush(pending: boolean): void {
+export function hasPendingSyncPush(): boolean {
+  return getPendingSyncModes() !== null;
+}
+
+function setPendingSyncPush(
+  pending: boolean,
+  modes?: { historyMode?: "merge" | "replace"; savedMode?: "merge" | "replace" }
+): void {
   if (typeof window === "undefined") return;
   try {
-    if (pending) {
-      localStorage.setItem(SYNC_PENDING_PUSH_KEY, "1");
-    } else {
+    if (!pending) {
       localStorage.removeItem(SYNC_PENDING_PUSH_KEY);
+      return;
     }
+    const existing = getPendingSyncModes() || {};
+    const next: PendingSyncModes = {
+      h: modes?.historyMode ?? existing.h ?? "merge",
+      s: modes?.savedMode ?? existing.s ?? "merge",
+    };
+    localStorage.setItem(SYNC_PENDING_PUSH_KEY, JSON.stringify(next));
   } catch {}
 }
 
@@ -420,6 +447,10 @@ interface SyncFetchResult {
   offline: boolean;
 }
 
+function isHealthySyncStatus(res: Response): boolean {
+  return res.ok || res.status === 400 || res.status === 401 || res.status === 404;
+}
+
 async function syncFetch(
   path: string,
   init: RequestInit,
@@ -453,8 +484,7 @@ async function syncFetch(
         init,
         externalSignal
       );
-      if (!isSyncFailoverStatus(backupRes)) {
-        if (backupRes.status === 403) maybeReloadForStaleApiToken(backupRes, path);
+      if (!isSyncFailoverStatus(backupRes) && backupRes.status !== 403) {
         return { res: backupRes, quotaOrUnavailable: false, offline: false };
       }
     } catch (err: any) {
@@ -463,13 +493,15 @@ async function syncFetch(
       }
     }
 
-    // Backup failed or unavailable: probe primary once for recovery
+    // Backup failed or returned 403: probe primary once for recovery / token verification
     try {
       const primaryRes = await fetchSyncOnce(path, init, externalSignal);
       if (!isSyncFailoverStatus(primaryRes)) {
         if (primaryRes.status === 403) maybeReloadForStaleApiToken(primaryRes, path);
-        deactivateBackupApi();
-        clearSyncPaused();
+        if (isHealthySyncStatus(primaryRes)) {
+          deactivateBackupApi();
+          clearSyncPaused();
+        }
         return { res: primaryRes, quotaOrUnavailable: false, offline: false };
       }
       return { res: primaryRes, quotaOrUnavailable: true, offline: false };
@@ -506,9 +538,10 @@ async function syncFetch(
       externalSignal
     );
     if (!isSyncFailoverStatus(backupRes)) {
-      if (backupRes.status === 403) maybeReloadForStaleApiToken(backupRes, path);
-      activateBackupApi();
-      clearSyncPaused();
+      if (isHealthySyncStatus(backupRes)) {
+        activateBackupApi();
+        clearSyncPaused();
+      }
       return { res: backupRes, quotaOrUnavailable: false, offline: false };
     }
     return { res: backupRes, quotaOrUnavailable: true, offline: false };
@@ -631,12 +664,17 @@ export async function checkPendingGroupPaired(
     if (epoch !== syncEpoch || isDeviceSynced()) return false;
 
     syncEpoch++;
+    pullAbort?.abort();
+    pullAbort = null;
     localStorage.setItem(SYNC_GROUP_ID_KEY, pendingGroupId);
     setPendingGroupId(null);
+    setPendingSyncPush(false);
     clearCachedActiveSyncCode();
+    clearSyncPaused();
     if (Array.isArray(data.history)) writeJsonArray(WATCH_HISTORY_KEY, data.history);
     if (Array.isArray(data.saved)) writeJsonArray(WATCH_LATER_KEY, data.saved);
     setLocalUpdatedAt(data.updatedAt);
+    lastPullAt = Date.now();
     notifySyncUpdated();
     return true;
   } catch {
@@ -720,12 +758,13 @@ export async function pullSyncState(force = false): Promise<boolean> {
   }
   if (pullPromise) return pullPromise;
 
-  if (hasPendingSyncPush()) {
+  const pendingModes = getPendingSyncModes();
+  if (pendingModes) {
     pullPromise = pushSyncState({
       history: readJsonArray(WATCH_HISTORY_KEY),
       saved: readJsonArray(WATCH_LATER_KEY),
-      historyMode: "merge",
-      savedMode: "merge",
+      historyMode: pendingModes.h || "merge",
+      savedMode: pendingModes.s || "merge",
     }).finally(() => {
       pullPromise = null;
     });
@@ -807,18 +846,26 @@ async function executePushSync(opts: PushSyncOptions): Promise<boolean> {
   if (!groupId) return false;
 
   if (isSyncPaused() || isBrowserOffline()) {
-    setPendingSyncPush(true);
+    setPendingSyncPush(true, {
+      historyMode: opts.historyMode,
+      savedMode: opts.savedMode,
+    });
     return false;
   }
 
-  const epoch = ++syncEpoch;
+  const preserveActiveEpoch = Boolean(opts.keepalive && pushInflightCount > 0);
+  const epoch = preserveActiveEpoch ? syncEpoch : ++syncEpoch;
   pullAbort?.abort();
   pullAbort = null;
 
-  const hadPendingOffline = hasPendingSyncPush();
+  const pendingModes = getPendingSyncModes();
+  const hadPendingOffline = pendingModes !== null;
   if (opts.markPendingBeforeFlight) {
     // Persist pending marker synchronously before pagehide keepalive flight; cleared on success
-    setPendingSyncPush(true);
+    setPendingSyncPush(true, {
+      historyMode: opts.historyMode,
+      savedMode: opts.savedMode,
+    });
   }
   const effectiveHistory =
     opts.history !== undefined
@@ -836,16 +883,15 @@ async function executePushSync(opts: PushSyncOptions): Promise<boolean> {
       : hadPendingOffline
       ? readJsonArray(WATCH_LATER_KEY)
       : undefined;
-  // When recovering offline edits, force merge mode so concurrent updates from other devices are never wiped,
-  // but never downgrade an explicit "replace" push (Delete / Clear).
+  // Preserve pending "replace" mode across offline recovery so deleted/cleared items never resurrect.
   const effectiveHistoryMode =
-    opts.historyMode === "replace"
+    opts.historyMode === "replace" || pendingModes?.h === "replace"
       ? "replace"
       : hadPendingOffline
       ? "merge"
       : opts.historyMode;
   const effectiveSavedMode =
-    opts.savedMode === "replace"
+    opts.savedMode === "replace" || pendingModes?.s === "replace"
       ? "replace"
       : hadPendingOffline
       ? "merge"
@@ -869,7 +915,10 @@ async function executePushSync(opts: PushSyncOptions): Promise<boolean> {
       // so the full Saved + History merge flushes on the next page visit.
       payloadSaved = undefined;
       omittedSavedForKeepalive = true;
-      setPendingSyncPush(true);
+      setPendingSyncPush(true, {
+        historyMode: effectiveHistoryMode,
+        savedMode: effectiveSavedMode,
+      });
       bodyJson = JSON.stringify({
         history: effectiveHistory,
         historyMode: effectiveHistoryMode,
@@ -893,12 +942,22 @@ async function executePushSync(opts: PushSyncOptions): Promise<boolean> {
       }
     );
     if (quotaOrUnavailable && !offline) {
-      if (getSyncGroupId() === groupId) setPendingSyncPush(true);
+      if (getSyncGroupId() === groupId) {
+        setPendingSyncPush(true, {
+          historyMode: effectiveHistoryMode,
+          savedMode: effectiveSavedMode,
+        });
+      }
       markSyncPaused();
       return false;
     }
     if (offline || !res || !res.ok) {
-      if (getSyncGroupId() === groupId) setPendingSyncPush(true);
+      if (getSyncGroupId() === groupId) {
+        setPendingSyncPush(true, {
+          historyMode: effectiveHistoryMode,
+          savedMode: effectiveSavedMode,
+        });
+      }
       return false;
     }
 
@@ -909,11 +968,16 @@ async function executePushSync(opts: PushSyncOptions): Promise<boolean> {
       updatedAt?: number;
     };
     if (!data.ok) {
-      if (getSyncGroupId() === groupId) setPendingSyncPush(true);
+      if (getSyncGroupId() === groupId) {
+        setPendingSyncPush(true, {
+          historyMode: effectiveHistoryMode,
+          savedMode: effectiveSavedMode,
+        });
+      }
       return false;
     }
 
-    if (getSyncGroupId() !== groupId || epoch !== syncEpoch) {
+    if (getSyncGroupId() !== groupId || (!preserveActiveEpoch && epoch !== syncEpoch)) {
       return false;
     }
     if (effectiveHistoryMode === "merge" && !progressDirty && Array.isArray(data.history)) {
@@ -936,7 +1000,12 @@ async function executePushSync(opts: PushSyncOptions): Promise<boolean> {
     }
     return true;
   } catch {
-    if (getSyncGroupId() === groupId) setPendingSyncPush(true);
+    if (getSyncGroupId() === groupId) {
+      setPendingSyncPush(true, {
+        historyMode: effectiveHistoryMode,
+        savedMode: effectiveSavedMode,
+      });
+    }
     return false;
   } finally {
     pushInflightCount = Math.max(0, pushInflightCount - 1);

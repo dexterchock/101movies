@@ -23,6 +23,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     );
   }
   const genreLower = genre.toLowerCase();
+  const bypassCache = url.searchParams.has("_r");
   configureVodSitesFromEnv(context.env as Record<string, any>);
   const catalogDb = (context.env as any)?.CATALOG_DB;
   const apiKey = getTmdbKey(context.env);
@@ -35,7 +36,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       );
     }
     try {
-      const results = await fetchTrendingRegion("tv", apiKey, genreLower, catalogDb);
+      const results = await fetchTrendingRegion("tv", apiKey, genreLower, catalogDb, bypassCache);
       return Response.json(
         {
           page: 1,
@@ -77,10 +78,11 @@ export const onRequestGet: PagesFunction = async (context) => {
         "tv",
         apiKey,
         3,
-        catalogDb
+        catalogDb,
+        bypassCache
       );
     } else {
-      data = await fetchTmdb("/trending/tv/week", "tv", apiKey, 3, catalogDb);
+      data = await fetchTmdb("/trending/tv/week", "tv", apiKey, 3, catalogDb, bypassCache);
     }
     const hasResults = Array.isArray(data?.results) && data.results.length > 0;
     return Response.json(data, {

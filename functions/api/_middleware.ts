@@ -257,6 +257,10 @@ function buildEdgeCacheResponse(
 
 export const onRequest: PagesFunction = async (context) => {
   const url = new URL(context.request.url);
+  const method = context.request.method.toUpperCase();
+  const isGet = method === "GET";
+  const isHead = method === "HEAD";
+  const isGetOrHead = isGet || isHead;
   const isOg = isOgApiPath(url.pathname);
   const isVodProxy = isVodProxyApiPath(url.pathname);
 
@@ -274,7 +278,7 @@ export const onRequest: PagesFunction = async (context) => {
     );
     if (!guard.allowed) {
       let fallbackOriginAllowed = false;
-      if (isVodProxy && context.request.method === "GET") {
+      if (isVodProxy && isGetOrHead) {
         fallbackOriginAllowed = canFallbackToVodProxySignature(
           context.request,
           url,
@@ -291,7 +295,7 @@ export const onRequest: PagesFunction = async (context) => {
       allowedCorsOrigin = guard.corsOrigin;
     }
 
-    if (isVodProxy && context.request.method === "GET") {
+    if (isVodProxy && isGetOrHead) {
       const fetchDest = (context.request.headers.get("Sec-Fetch-Dest") || "").toLowerCase();
       const fetchMode = (context.request.headers.get("Sec-Fetch-Mode") || "").toLowerCase();
       if (fetchDest === "document" || fetchMode === "navigate") {
@@ -329,9 +333,9 @@ export const onRequest: PagesFunction = async (context) => {
 
   configureVodSitesFromEnv(context.env as Record<string, any>);
 
-  if (context.request.method === "OPTIONS") {
+  if (method === "OPTIONS") {
     const optHeaders = new Headers({
-      "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+      "Access-Control-Allow-Methods": "GET, HEAD, POST, PUT, DELETE, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type, Authorization, Range",
       "Access-Control-Max-Age": "86400",
       "X-Robots-Tag": "noindex, nofollow, noarchive",
@@ -353,9 +357,8 @@ export const onRequest: PagesFunction = async (context) => {
     }
   }
 
-  const isGet = context.request.method === "GET";
-  const isCacheableApiGet =
-    isGet &&
+  const isCacheableApiRead =
+    isGetOrHead &&
     !isVodProxy &&
     !isOg &&
     !url.pathname.includes("/sync/") &&
@@ -364,17 +367,27 @@ export const onRequest: PagesFunction = async (context) => {
   const bypassCacheRead = url.searchParams.has("_r");
   const hasZoneSwr = isZoneCachedCustomDomain(url, env);
   let hadStaleCacheEntry = false;
+  let staleCachedResponse: Response | null = null;
+  let returnedStale = false;
   const cache = typeof caches !== "undefined" ? (caches as any).default : null;
   const resolveSecretFingerprint =
-    isCacheableApiGet && url.pathname.includes("/vod/resolve") && signingSecret
+    isCacheableApiRead && url.pathname.includes("/vod/resolve") && signingSecret
       ? getVodProxySecretFingerprint(signingSecret)
       : "";
-  const cacheUrl = isCacheableApiGet
+  const cacheUrl = isCacheableApiRead
     ? normalizeCacheKeyUrl(url, resolveSecretFingerprint, env)
     : "";
-  const cacheKey = isCacheableApiGet
+  const cacheKey = isCacheableApiRead
     ? new Request(cacheUrl, { method: "GET" })
     : null;
+
+  const nextAsGet = () => {
+    const getReq = new Request(context.request.url, {
+      method: "GET",
+      headers: context.request.headers,
+    });
+    return (context.next as (input?: Request | string) => Promise<Response>)(getReq);
+  };
 
   if (cache && cacheKey && !bypassCacheRead) {
     try {
@@ -396,11 +409,12 @@ export const onRequest: PagesFunction = async (context) => {
         // On custom domains with Zone Cache async SWR (UPDATING), refresh synchronously
         // when caches.default is stale or nearly expired so Zone Cache + Smart Tiered Cache
         // receive fresh TTLs in one Worker wakeup instead of caching max-age=0 and waking twice.
+        // Keep staleCachedResponse alive until context.next() succeeds cleanly (released in finally).
         if (
           hasZoneSwr &&
           (isStale || (freshTtl > 0 && cachedAt > 0 && remainingFresh < 60))
         ) {
-          await cached.body?.cancel().catch(() => {});
+          staleCachedResponse = cached;
           hadStaleCacheEntry = true;
         } else {
           const outHeaders = new Headers(cached.headers);
@@ -461,7 +475,7 @@ export const onRequest: PagesFunction = async (context) => {
             inflightRevalidations.set(cacheUrl, now + REVALIDATION_LOCK_TTL_MS);
             const revalidatePromise = (async () => {
               try {
-                const freshRes = await context.next();
+                const freshRes = await (isHead ? nextAsGet() : context.next());
                 if (freshRes.status !== 200) {
                   await freshRes.body?.cancel().catch(() => {});
                   return;
@@ -492,6 +506,14 @@ export const onRequest: PagesFunction = async (context) => {
             }
           }
 
+          if (isHead) {
+            await cached.body?.cancel().catch(() => {});
+            return new Response(null, {
+              status: cached.status,
+              statusText: cached.statusText,
+              headers: outHeaders,
+            });
+          }
           return new Response(cached.body, {
             status: cached.status,
             statusText: cached.statusText,
@@ -502,11 +524,31 @@ export const onRequest: PagesFunction = async (context) => {
     } catch {}
   }
 
-  if (!isCacheableApiGet) {
+  if (!isCacheableApiRead) {
     const response = await context.next();
+    const ct = (response.headers.get("content-type") || "").toLowerCase();
+    // Never let unsupported HEAD /api/* requests fall through to Pages SPA index.html
+    if (isHead && !isVodProxy && !isOg && ct.includes("text/html")) {
+      await response.body?.cancel().catch(() => {});
+      const errHeaders = new Headers({
+        Allow: "GET, OPTIONS",
+        "X-Robots-Tag": "noindex, nofollow, noarchive",
+      });
+      setNoStoreCacheHeaders(errHeaders);
+      applyApiCorsHeaders(errHeaders, isOg, allowedCorsOrigin);
+      return new Response(null, { status: 405, headers: errHeaders });
+    }
     const headers = new Headers(response.headers);
     headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
     applyApiCorsHeaders(headers, isOg, allowedCorsOrigin);
+    if (isHead) {
+      await response.body?.cancel().catch(() => {});
+      return new Response(null, {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
+      });
+    }
     return new Response(response.body, {
       status: response.status,
       statusText: response.statusText,
@@ -514,49 +556,102 @@ export const onRequest: PagesFunction = async (context) => {
     });
   }
 
-  // Execute per-request without cross-request Promise sharing (workerd client aborts can strand shared Promises)
-  const response = await context.next();
-  const headers = new Headers(response.headers);
-  headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
-  applyApiCorsHeaders(headers, isOg, allowedCorsOrigin);
+  const buildStaleIfErrorResponse = (stale: Response): Response => {
+    const outHeaders = new Headers(stale.headers);
+    outHeaders.delete("X-Cached-At");
+    outHeaders.delete("X-Fresh-Ttl");
+    outHeaders.delete("X-Client-Cache-Control");
+    outHeaders.delete("X-Client-Cdn-Cache-Control");
+    outHeaders.set("Cache-Control", "public, max-age=60");
+    outHeaders.set(
+      "Cloudflare-CDN-Cache-Control",
+      "public, max-age=60, stale-if-error=0"
+    );
+    outHeaders.set("X-Cache-Status", "STALE-IF-ERROR");
+    outHeaders.set("X-Robots-Tag", "noindex, nofollow, noarchive");
+    applyApiCorsHeaders(outHeaders, isOg, allowedCorsOrigin);
+    if (isHead) {
+      return new Response(null, {
+        status: stale.status,
+        statusText: stale.statusText,
+        headers: outHeaders,
+      });
+    }
+    returnedStale = true;
+    return new Response(stale.body, {
+      status: stale.status,
+      statusText: stale.statusText,
+      headers: outHeaders,
+    });
+  };
 
-  if (response.status === 200) {
-    headers.set("X-Cache-Status", "MISS");
-    applyDefaultCacheControl(headers, url.pathname);
-  }
+  try {
+    // Execute per-request without cross-request Promise sharing (workerd client aborts can strand shared Promises)
+    let response: Response;
+    try {
+      response = await (isHead ? nextAsGet() : context.next());
+    } catch (err) {
+      if (staleCachedResponse && !bypassCacheRead) {
+        return buildStaleIfErrorResponse(staleCachedResponse);
+      }
+      throw err;
+    }
 
-  const body = await response.arrayBuffer();
+    const headers = new Headers(response.headers);
+    headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
+    applyApiCorsHeaders(headers, isOg, allowedCorsOrigin);
 
-  if (response.status === 200 && cache && cacheKey) {
+    if (response.status === 200) {
+      headers.set("X-Cache-Status", "MISS");
+      applyDefaultCacheControl(headers, url.pathname);
+    }
+
     const { freshSec } = parseCacheControlTtlFromHeaders(headers);
-    // Do not let a ?_r= retry or stale Zone refresh returning a short edge max-age=60 empty fallback overwrite good cache
-    if (!((bypassCacheRead || hadStaleCacheEntry) && freshSec < 300)) {
-      const toStore = buildEdgeCacheResponse(
-        new Response(body, {
-          status: response.status,
-          statusText: response.statusText,
-        }),
-        headers
-      );
-      if (toStore) {
-        if (context.waitUntil) {
-          try {
-            context.waitUntil(cache.put(cacheKey, toStore));
-          } catch {}
-        } else {
-          cache.put(cacheKey, toStore).catch(() => {});
+    if (
+      (response.status !== 200 || freshSec < 300) &&
+      staleCachedResponse &&
+      !bypassCacheRead
+    ) {
+      await response.body?.cancel().catch(() => {});
+      return buildStaleIfErrorResponse(staleCachedResponse);
+    }
+
+    const body = await response.arrayBuffer();
+
+    if (response.status === 200 && cache && cacheKey) {
+      // Do not let a ?_r= retry or stale Zone refresh returning a short edge max-age=60 empty fallback overwrite good cache
+      if (!((bypassCacheRead || hadStaleCacheEntry) && freshSec < 300)) {
+        const toStore = buildEdgeCacheResponse(
+          new Response(body, {
+            status: response.status,
+            statusText: response.statusText,
+          }),
+          headers
+        );
+        if (toStore) {
+          if (context.waitUntil) {
+            try {
+              context.waitUntil(cache.put(cacheKey, toStore));
+            } catch {}
+          } else {
+            cache.put(cacheKey, toStore).catch(() => {});
+          }
         }
       }
     }
-  }
 
-  if (bypassCacheRead && response.status === 200) {
-    setNoStoreCacheHeaders(headers);
-  }
+    if (bypassCacheRead && response.status === 200) {
+      setNoStoreCacheHeaders(headers);
+    }
 
-  return new Response(body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers,
-  });
+    return new Response(isHead ? null : body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  } finally {
+    if (staleCachedResponse && !returnedStale) {
+      await staleCachedResponse.body?.cancel().catch(() => {});
+    }
+  }
 };

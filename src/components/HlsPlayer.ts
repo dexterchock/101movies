@@ -60,7 +60,40 @@ declare global {
 const HLS_SCRIPT_URL = "/vendor/hls.light-1.7.4.min.js";
 const PLAYER_VOLUME_KEY = "player_volume";
 const PLAYER_MUTED_KEY = "player_muted";
+const PROXY_FAILED_HOST_TTL_MS = 10 * 60 * 1000;
+const PROXY_FAILED_HOSTS_MAX = 32;
+const proxyFailedHosts = new Map<string, number>();
 let hlsLoadPromise: Promise<typeof HlsType | null> | null = null;
+
+function getHostKey(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function isHostRecentlyProxyFailed(rawUrl: string): boolean {
+  const host = getHostKey(rawUrl);
+  if (!host) return false;
+  const exp = proxyFailedHosts.get(host);
+  if (!exp) return false;
+  if (exp <= Date.now()) {
+    proxyFailedHosts.delete(host);
+    return false;
+  }
+  return true;
+}
+
+function markHostProxyFailed(rawUrl: string): void {
+  const host = getHostKey(rawUrl);
+  if (!host) return;
+  if (proxyFailedHosts.size >= PROXY_FAILED_HOSTS_MAX) {
+    const oldest = proxyFailedHosts.keys().next().value;
+    if (oldest !== undefined) proxyFailedHosts.delete(oldest);
+  }
+  proxyFailedHosts.set(host, Date.now() + PROXY_FAILED_HOST_TTL_MS);
+}
 
 function readSavedVolumeState(): {
   volume: number | null;
@@ -111,7 +144,7 @@ export function normalizeStreamUrl(rawUrl: string): string {
   return trimmed;
 }
 
-function hasStandardMSE(): boolean {
+export function hasStandardMSE(): boolean {
   return (
     typeof window !== "undefined" &&
     (typeof (window as any).MediaSource === "function" ||
@@ -410,6 +443,7 @@ export interface HlsPlayerOptions {
   onToggleDanmaku?: () => boolean | void;
   allowProxyFallback?: boolean;
   forceProxy?: boolean;
+  directManifest?: boolean;
   onTimeUpdate?: (currentTime: number, duration: number) => void;
   onPersistProgress?: (currentTime: number, duration: number) => void;
   onEnded?: () => void;
@@ -433,6 +467,7 @@ export interface HlsPlayerOptions {
 
 export interface HlsPlayerController {
   destroy: () => void;
+  restartFrom: (seekSec: number) => void;
   getVideoElement: () => HTMLVideoElement;
   getEffectivePlaybackTime: () => number;
   setAutoplayMutedGuard: (active: boolean) => void;
@@ -540,16 +575,21 @@ export function createHlsPlayer(
     !normalizedSrc.toLowerCase().includes(".m3u8");
   const alreadyProxied = normalizedSrc.startsWith("/api/vod/proxy");
 
+  const preferDirectFirst =
+    !alreadyProxied &&
+    !isHttpOnHttps &&
+    (Boolean(options.directManifest) || isHostRecentlyProxyFailed(normalizedSrc));
   let useManifestProxy = Boolean(options.forceProxy) && !isMp4;
   const useHttpManifestProxy =
     !useManifestProxy && allowProxyFallback && isHttpOnHttps && !isMp4;
   let useBackupManifest = false;
   let useBackupProxy = false;
-  let useDirectNativeHls = false;
+  let useDirectNativeHls = !hasStandardMSE() && preferDirectFirst && !useManifestProxy;
   let triedDirectCors = false;
+  let triedPrimaryFromDirect = false;
   let triedBackupManifest = false;
   let triedBackupProxy = false;
-  let triedDirectNative = false;
+  let triedDirectNative = useDirectNativeHls;
 
   const getDistinctBackupManifestUrl = (): string | null => {
     if (isBackupApiActive()) return null;
@@ -1002,22 +1042,54 @@ export function createHlsPlayer(
   });
 
   let initialPausedPending = Boolean(options.initialPaused);
+  let seekRetryAttached = false;
 
-  const applyInitialSeekAndPlay = () => {
-    if (destroyed) return;
-    if (pendingSeek > 0 && !initialSeekApplied) {
+  const tryApplyNativeSeek = (gen: number): boolean => {
+    if (pendingSeek <= 0 || initialSeekApplied) return true;
+    const dur = video.duration;
+    const hasSeekable = Boolean(video.seekable && video.seekable.length > 0);
+    if (!hasSeekable && (!Number.isFinite(dur) || dur <= 0)) {
+      return false;
+    }
+    if (hls === null && !hasSeekable) {
+      return false;
+    }
+    if (Math.abs(video.currentTime - pendingSeek) <= 2) {
       initialSeekApplied = true;
-      if (Math.abs(video.currentTime - pendingSeek) > 2) {
-        clearInitialSeekInFlight();
-        initialSeekInFlight = true;
-        initialSeekTimer = setTimeout(clearInitialSeekInFlight, 2000);
-        try {
-          video.currentTime = pendingSeek;
-        } catch {
-          clearInitialSeekInFlight();
-        }
-      } else {
-        pendingSeek = 0;
+      pendingSeek = 0;
+      return true;
+    }
+    clearInitialSeekInFlight();
+    initialSeekInFlight = true;
+    initialSeekTimer = setTimeout(clearInitialSeekInFlight, 2000);
+    try {
+      video.currentTime = pendingSeek;
+      initialSeekApplied = true;
+      return true;
+    } catch {
+      clearInitialSeekInFlight();
+      if (gen === playbackGen && hls === null) {
+        return false;
+      }
+      initialSeekApplied = true;
+      return true;
+    }
+  };
+
+  const applyInitialSeekAndPlay = (gen = playbackGen) => {
+    if (destroyed || gen !== playbackGen) return;
+    if (pendingSeek > 0 && !initialSeekApplied) {
+      const applied = tryApplyNativeSeek(gen);
+      if (!applied && !seekRetryAttached && hls === null) {
+        seekRetryAttached = true;
+        const retrySeek = () => {
+          if (destroyed || gen !== playbackGen || initialSeekApplied || pendingSeek <= 0) return;
+          if (tryApplyNativeSeek(gen)) {
+            seekRetryAttached = false;
+          }
+        };
+        video.addEventListener("loadeddata", retrySeek, { once: true, signal });
+        video.addEventListener("canplay", retrySeek, { once: true, signal });
       }
     }
     if (initialPausedPending) {
@@ -1135,6 +1207,7 @@ export function createHlsPlayer(
     () => {
       ptsAdDetector?.onTimeUpdate();
       skipSegments?.onTimeUpdate();
+      if (destroyed) return;
       if (video.currentTime > 0) {
         if (
           initialSeekApplied &&
@@ -1252,10 +1325,36 @@ export function createHlsPlayer(
       const backupManifestUrl = isNativeHlsCapable
         ? getDistinctBackupManifestUrl()
         : null;
-      // iOS native HLS fallback order (primary proxy -> backup filtered proxy -> direct unfiltered last resort)
-      // runs intentionally even when sources.length > 1: keeps ad-stripping active when Account A hits CDN IP
-      // blocks or transient 5xx while Account B succeeds, reserving unfiltered direct HLS strictly as last resort.
-      if (
+      // Native HLS fallback order:
+      // - Normal proxy-friendly servers keep primary proxy -> backup filtered proxy -> direct unfiltered
+      //   even when sources.length > 1 (keeps ad-stripping active when Account A hits IP blocks or transient 5xx).
+      // - Cloudflare-blocked / directManifest servers (or recently double-failed hosts) reverse to
+      //   direct HTTPS -> primary proxy -> backup proxy so iOS skips guaranteed 502s.
+      if (preferDirectFirst) {
+        if (isNativeHlsCapable && useDirectNativeHls && !triedPrimaryFromDirect) {
+          triedPrimaryFromDirect = true;
+          pendingSeek = video.currentTime || pendingSeek;
+          useDirectNativeHls = false;
+          useBackupManifest = false;
+          useManifestProxy = true;
+          void startPlayback(playbackEstablished);
+        } else if (
+          isNativeHlsCapable &&
+          !triedBackupManifest &&
+          !useBackupManifest &&
+          backupManifestUrl &&
+          currentPlayingSrc.indexOf("/api/vod/proxy") !== -1
+        ) {
+          triedBackupManifest = true;
+          pendingSeek = video.currentTime || pendingSeek;
+          useBackupManifest = true;
+          useDirectNativeHls = false;
+          useManifestProxy = false;
+          void startPlayback(playbackEstablished);
+        } else {
+          options.onError?.({ established: playbackEstablished });
+        }
+      } else if (
         isNativeHlsCapable &&
         !triedBackupManifest &&
         !useBackupManifest &&
@@ -1316,6 +1415,7 @@ export function createHlsPlayer(
     if (destroyed || !normalizedSrc) return;
     const gen = ++playbackGen;
     initialSeekApplied = false;
+    seekRetryAttached = false;
     if (!preserveEstablished) {
       playbackEstablished = false;
       watchedProgressSec = 0;
@@ -1437,7 +1537,8 @@ export function createHlsPlayer(
         lastTrackedTime = -1;
         if (
           data.type === Hls.ErrorTypes.NETWORK_ERROR &&
-          data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR &&
+          (data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR ||
+            data.details === Hls.ErrorDetails.LEVEL_LOAD_ERROR) &&
           !useManifestProxy &&
           !isMp4 &&
           !alreadyProxied &&
@@ -1467,7 +1568,9 @@ export function createHlsPlayer(
           (data.details === Hls.ErrorDetails.FRAG_LOAD_ERROR ||
             data.details === Hls.ErrorDetails.FRAG_LOAD_TIMEOUT ||
             data.details === Hls.ErrorDetails.LEVEL_LOAD_ERROR ||
-            data.details === Hls.ErrorDetails.LEVEL_LOAD_TIMEOUT)
+            data.details === Hls.ErrorDetails.LEVEL_LOAD_TIMEOUT ||
+            data.details === Hls.ErrorDetails.KEY_LOAD_ERROR ||
+            data.details === Hls.ErrorDetails.KEY_LOAD_TIMEOUT)
         ) {
           if (networkErrorRetries < 3) {
             const delays = [800, 2000, 4000];
@@ -1519,10 +1622,14 @@ export function createHlsPlayer(
         : backupManifestUrl
         ? backupManifestUrl
         : useManifestProxy || alreadyProxied
-        ? effectiveSrc
+        ? buildVodProxyUrl(normalizedSrc, "manifest", options.proxyAuth)
         : buildVodProxyUrl(normalizedSrc, "manifest", options.proxyAuth);
+      const effectiveNativeSrc =
+        !useDirectNativeHls && !backupManifestUrl && alreadyProxied
+          ? effectiveSrc
+          : resolvedNativeSrc;
       if (destroyed || gen !== playbackGen) return;
-      video.src = resolvedNativeSrc;
+      video.src = effectiveNativeSrc;
       if (typeof video.load === "function") {
         video.load();
       }
@@ -1530,7 +1637,10 @@ export function createHlsPlayer(
         "loadedmetadata",
         () => {
           if (destroyed || gen !== playbackGen) return;
-          applyInitialSeekAndPlay();
+          if (!preferDirectFirst && useDirectNativeHls && triedBackupManifest) {
+            markHostProxyFailed(normalizedSrc);
+          }
+          applyInitialSeekAndPlay(gen);
           handleVideoDims();
         },
         { once: true, signal }
@@ -1681,19 +1791,25 @@ export function createHlsPlayer(
       const onSeekVolOrMenu = Boolean(
         activeEl?.closest(".pctrl-progress, .pctrl-vol-slider, .pctrl-menu, .pctrl-skip-menu")
       );
+      const keyCode = e.keyCode || (e as any).which || 0;
+      const isSpace =
+        e.code === "Space" || e.key === " " || e.key === "Spacebar" || keyCode === 32;
+      const isArrowLeft =
+        e.code === "ArrowLeft" || e.key === "ArrowLeft" || e.key === "Left" || keyCode === 37;
+      const isArrowRight =
+        e.code === "ArrowRight" || e.key === "ArrowRight" || e.key === "Right" || keyCode === 39;
       if (
         (!isFullscreenActive &&
           isInteractiveControl &&
-          (e.code === "Space" || e.code === "ArrowLeft" || e.code === "ArrowRight")) ||
+          (isSpace || isArrowLeft || isArrowRight)) ||
         (inPlayerControls &&
-          (e.code === "Space" ||
+          (isSpace ||
             ((!isFullscreenActive || onSeekVolOrMenu) &&
-              (e.code === "ArrowLeft" || e.code === "ArrowRight"))))
+              (isArrowLeft || isArrowRight))))
       ) {
         return;
       }
 
-      const keyCode = e.keyCode || (e as any).which || 0;
       const guestLocked = Boolean(options.isGuestLocked?.());
       if (
         isFullscreenActive &&
@@ -1706,7 +1822,7 @@ export function createHlsPlayer(
           else video.pause();
         }
         controls?.showControls(true);
-      } else if (e.code === "Space" || e.code === "MediaPlayPause" || keyCode === 10252) {
+      } else if (isSpace || e.code === "MediaPlayPause" || keyCode === 10252) {
         if (guestLocked) return;
         e.preventDefault();
         if (video.paused) safePlay(video);
@@ -1723,7 +1839,7 @@ export function createHlsPlayer(
         video.pause();
         controls?.showControls(true);
       } else if (
-        e.code === "ArrowRight" ||
+        isArrowRight ||
         e.code === "MediaFastForward" ||
         keyCode === 417
       ) {
@@ -1737,7 +1853,7 @@ export function createHlsPlayer(
         controls?.syncState();
         controls?.showControls(true);
       } else if (
-        e.code === "ArrowLeft" ||
+        isArrowLeft ||
         e.code === "MediaRewind" ||
         keyCode === 412
       ) {
@@ -1937,6 +2053,22 @@ export function createHlsPlayer(
     },
     syncControls() {
       if (destroyed) return;
+      controls?.syncState();
+    },
+    restartFrom(seekSec: number) {
+      if (destroyed) return;
+      const safe = Number.isFinite(seekSec) && seekSec > 0 ? seekSec : 0;
+      pendingSeek = safe;
+      initialSeekApplied = false;
+      skipSegments?.reset(safe);
+      if (safe > 0) {
+        tryApplyNativeSeek(playbackGen);
+      } else {
+        try {
+          video.currentTime = 0;
+        } catch {}
+        initialSeekApplied = true;
+      }
       controls?.syncState();
     },
     destroy() {

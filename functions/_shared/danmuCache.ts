@@ -8,6 +8,7 @@ export const MAX_DANMU_CACHE_BYTES = 512_000;
 export const DANMU_COMPRESS_MIN_BYTES = 512;
 const DANMU_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
 const DANMU_CLEANUP_BATCH_LIMIT = 500;
+const DANMU_STALE_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 let lastDanmuCleanupAt = 0;
 
 export interface DanmuCacheReadResult {
@@ -263,7 +264,7 @@ export async function writeDanmuCache(
           .prepare(
             `DELETE FROM danmu_cache WHERE cache_key IN (SELECT cache_key FROM danmu_cache WHERE expires_at <= ? LIMIT ${DANMU_CLEANUP_BATCH_LIMIT})`
           )
-          .bind(now)
+          .bind(now - DANMU_STALE_GRACE_MS)
           .run();
       } catch {
         // Non-fatal cleanup error

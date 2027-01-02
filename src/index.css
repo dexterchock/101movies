@@ -4230,6 +4230,43 @@ svg {
   margin-top: 12px;
 }
 
+.player-skel-title {
+  height: 40px;
+  width: 75%;
+  max-width: 420px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  margin-bottom: 14px;
+}
+
+.player-skel-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.player-skel-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 48rem;
+}
+
+@supports not (display: grid) {
+  .player-skel-meta-row {
+    margin: 0 -10px 4px 0;
+  }
+
+  .player-skel-meta-row > * {
+    margin: 0 10px 10px 0;
+  }
+
+  .player-skel-overview > * + * {
+    margin-top: 8px;
+  }
+}
+
 .player-skel-action-pill {
   height: 38px;
   border-radius: 9999px;

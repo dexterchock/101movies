@@ -633,7 +633,8 @@ export async function filterItemsByServerAvailability(
   concurrency = 12,
   budgetTracker: { used: number; max: number } = { used: 0, max: 32 },
   catalogDb?: CatalogDbLike,
-  maxAvailableItems = 20
+  maxAvailableItems = 20,
+  outMeta?: { partial?: boolean }
 ): Promise<any[]> {
   if (!Array.isArray(items) || items.length === 0) return [];
   const catalogReady = Boolean(catalogDb && (await isCatalogReady(catalogDb)));
@@ -1047,6 +1048,7 @@ export async function filterItemsByServerAvailability(
     pass2VerifiedCount === 0 &&
     pass1Errors + pass2Errors > 0
   ) {
+    if (outMeta) outMeta.partial = true;
     if (preparedContexts.length > 0) {
       return preparedContexts
         .slice(0, maxAvailableItems)

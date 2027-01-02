@@ -62,9 +62,34 @@ const ALLOWED_MEDIA_MIME_TYPES = new Set([
 
 const MAX_PLAYLIST_BYTES = 2 * 1024 * 1024;
 const MAX_KEY_BYTES = 4096;
-const TRANSIENT_MANIFEST_RETRY_STATUSES = new Set([500, 502, 503]);
+const TRANSIENT_MANIFEST_RETRY_STATUSES = new Set([
+  500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530,
+]);
 const MANIFEST_RETRY_DELAY_MS = 200;
 const MANIFEST_FAST_FAIL_MAX_MS = 3500;
+const PROXY_ERROR_NO_STORE_HEADERS = {
+  "Cache-Control": "no-store",
+  "Cloudflare-CDN-Cache-Control": "no-store",
+} as const;
+
+function sanitizeProxyErrorToken(err: unknown): string {
+  const name = String((err as any)?.name || "").toLowerCase();
+  const msg = String((err as any)?.message || "").toLowerCase();
+  if (name === "timeouterror" || name === "aborterror" || msg.includes("timeout")) {
+    return "timeout";
+  }
+  if (msg.includes("dns") || msg.includes("network") || msg.includes("fetch failed")) {
+    return "network";
+  }
+  return "upstream";
+}
+
+function isM3u8Url(u: URL): boolean {
+  return (
+    u.pathname.toLowerCase().includes(".m3u8") ||
+    u.search.toLowerCase().includes(".m3u8")
+  );
+}
 
 export function isBlockedSegmentPath(pathLower: string): boolean {
   if (pathLower.includes(".m3u8") || pathLower.endsWith(".key")) return false;
@@ -311,6 +336,7 @@ function buildUpstreamErrorResponse(
     status: mappedStatus,
     headers: {
       ...corsHeaders,
+      ...PROXY_ERROR_NO_STORE_HEADERS,
       ...(upstreamStatus === 403 || upstreamStatus >= 500
         ? { "X-Upstream-Status": String(upstreamStatus) }
         : {}),
@@ -871,7 +897,7 @@ export async function handleVodProxyRequest(
   if ("reason" in validation) {
     return new Response(validation.reason, {
       status: 400,
-      headers: corsHeaders,
+      headers: { ...corsHeaders, ...PROXY_ERROR_NO_STORE_HEADERS },
     });
   }
 
@@ -880,7 +906,11 @@ export async function handleVodProxyRequest(
     if (opts.manifestOnlyEnforced && isBlockedSegmentPath(initialPathLower)) {
       return new Response("Segment proxying disabled", {
         status: 403,
-        headers: { ...corsHeaders, "X-Proxy-Reason": "segment-disabled" },
+        headers: {
+          ...corsHeaders,
+          ...PROXY_ERROR_NO_STORE_HEADERS,
+          "X-Proxy-Reason": "segment-disabled",
+        },
       });
     }
     const upstreamHeaders: Record<string, string> = {
@@ -904,13 +934,12 @@ export async function handleVodProxyRequest(
       timeoutMs
     );
 
-    // Retry once on fast (<3.5s) 500/502/503 M3U8 manifest fetches so transient upstream blips don't push
+    // Retry once on fast (<3.5s) transient 5xx M3U8 manifest fetches so brief upstream blips don't push
     // iOS native HLS onto unfiltered direct playback; never retry timeouts so dead CDNs still fail over fast.
     if (
       !upstream.ok &&
       TRANSIENT_MANIFEST_RETRY_STATUSES.has(upstream.status) &&
-      (initialPathLower.includes(".m3u8") ||
-        finalUrl.pathname.toLowerCase().includes(".m3u8")) &&
+      (isM3u8Url(validation.url) || isM3u8Url(finalUrl)) &&
       Date.now() - fetchStartMs < MANIFEST_FAST_FAIL_MAX_MS
     ) {
       try {
@@ -942,7 +971,7 @@ export async function handleVodProxyRequest(
       } catch {}
       return new Response("Unsupported proxy media type", {
         status: 415,
-        headers: corsHeaders,
+        headers: { ...corsHeaders, ...PROXY_ERROR_NO_STORE_HEADERS },
       });
     }
 
@@ -978,7 +1007,7 @@ export async function handleVodProxyRequest(
       if (!buf) {
         return new Response("Playlist too large", {
           status: 413,
-          headers: corsHeaders,
+          headers: { ...corsHeaders, ...PROXY_ERROR_NO_STORE_HEADERS },
         });
       }
       const text = new TextDecoder("utf-8", {
@@ -988,7 +1017,7 @@ export async function handleVodProxyRequest(
       if (!startsWithExtM3u(text)) {
         return new Response("Invalid M3U8 playlist", {
           status: 415,
-          headers: corsHeaders,
+          headers: { ...corsHeaders, ...PROXY_ERROR_NO_STORE_HEADERS },
         });
       }
 
@@ -1066,7 +1095,7 @@ export async function handleVodProxyRequest(
       ) {
         return new Response("Unsupported text proxy payload", {
           status: 415,
-          headers: corsHeaders,
+          headers: { ...corsHeaders, ...PROXY_ERROR_NO_STORE_HEADERS },
         });
       }
 
@@ -1092,7 +1121,7 @@ export async function handleVodProxyRequest(
       } catch {}
       return new Response("Unsupported proxy media type", {
         status: 415,
-        headers: corsHeaders,
+        headers: { ...corsHeaders, ...PROXY_ERROR_NO_STORE_HEADERS },
       });
     }
 
@@ -1103,7 +1132,11 @@ export async function handleVodProxyRequest(
         } catch {}
         return new Response("Segment proxying disabled", {
           status: 403,
-          headers: { ...corsHeaders, "X-Proxy-Reason": "segment-redirect" },
+          headers: {
+            ...corsHeaders,
+            ...PROXY_ERROR_NO_STORE_HEADERS,
+            "X-Proxy-Reason": "segment-redirect",
+          },
         });
       }
       const isKeyRequest =
@@ -1118,14 +1151,22 @@ export async function handleVodProxyRequest(
           } catch {}
           return new Response("Segment proxying disabled", {
             status: 403,
-            headers: { ...corsHeaders, "X-Proxy-Reason": "payload-too-large" },
+            headers: {
+              ...corsHeaders,
+              ...PROXY_ERROR_NO_STORE_HEADERS,
+              "X-Proxy-Reason": "payload-too-large",
+            },
           });
         }
         const keyBuf = await readResponseBytesWithLimit(upstream, maxAllowedBytes);
         if (!keyBuf || keyBuf.byteLength === 0) {
           return new Response("Segment proxying disabled", {
             status: 403,
-            headers: { ...corsHeaders, "X-Proxy-Reason": "payload-too-large" },
+            headers: {
+              ...corsHeaders,
+              ...PROXY_ERROR_NO_STORE_HEADERS,
+              "X-Proxy-Reason": "payload-too-large",
+            },
           });
         }
         const keyHeaders = new Headers(corsHeaders);
@@ -1180,7 +1221,7 @@ export async function handleVodProxyRequest(
                 await reader.cancel().catch(() => {});
                 return new Response("Playlist too large", {
                   status: 413,
-                  headers: corsHeaders,
+                  headers: { ...corsHeaders, ...PROXY_ERROR_NO_STORE_HEADERS },
                 });
               }
             } else if (headText.length >= 7 || total > maxAllowedBytes) {
@@ -1192,14 +1233,18 @@ export async function handleVodProxyRequest(
             await reader.cancel().catch(() => {});
             return new Response("Segment proxying disabled", {
               status: 403,
-              headers: { ...corsHeaders, "X-Proxy-Reason": "payload-too-large" },
+              headers: {
+                ...corsHeaders,
+                ...PROXY_ERROR_NO_STORE_HEADERS,
+                "X-Proxy-Reason": "payload-too-large",
+              },
             });
           }
           if (confirmedM3u8 && total > MAX_PLAYLIST_BYTES) {
             await reader.cancel().catch(() => {});
             return new Response("Playlist too large", {
               status: 413,
-              headers: corsHeaders,
+              headers: { ...corsHeaders, ...PROXY_ERROR_NO_STORE_HEADERS },
             });
           }
         }
@@ -1211,7 +1256,11 @@ export async function handleVodProxyRequest(
       if (total === 0) {
         return new Response("Segment proxying disabled", {
           status: 403,
-          headers: { ...corsHeaders, "X-Proxy-Reason": "payload-too-large" },
+          headers: {
+            ...corsHeaders,
+            ...PROXY_ERROR_NO_STORE_HEADERS,
+            "X-Proxy-Reason": "payload-too-large",
+          },
         });
       }
 
@@ -1243,7 +1292,11 @@ export async function handleVodProxyRequest(
       if (total > maxAllowedBytes) {
         return new Response("Segment proxying disabled", {
           status: 403,
-          headers: { ...corsHeaders, "X-Proxy-Reason": "payload-too-large" },
+          headers: {
+            ...corsHeaders,
+            ...PROXY_ERROR_NO_STORE_HEADERS,
+            "X-Proxy-Reason": "payload-too-large",
+          },
         });
       }
       const keyHeaders = new Headers(corsHeaders);
@@ -1285,12 +1338,16 @@ export async function handleVodProxyRequest(
     if (err instanceof ProxyTargetError) {
       return new Response(err.message, {
         status: err.status,
-        headers: corsHeaders,
+        headers: { ...corsHeaders, ...PROXY_ERROR_NO_STORE_HEADERS },
       });
     }
     return new Response("Upstream proxy error", {
       status: 502,
-      headers: corsHeaders,
+      headers: {
+        ...corsHeaders,
+        ...PROXY_ERROR_NO_STORE_HEADERS,
+        "X-Proxy-Error": sanitizeProxyErrorToken(err),
+      },
     });
   }
 }

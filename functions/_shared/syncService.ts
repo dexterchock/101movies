@@ -623,7 +623,7 @@ export async function readSyncJsonBody(
   maxBytes = 512_000
 ): Promise<
   | { ok: true; body: unknown }
-  | { ok: false; status: 413; error: string }
+  | { ok: false; status: 400 | 413; error: string }
 > {
   const lenHeader = request.headers.get("Content-Length");
   if (lenHeader) {
@@ -637,11 +637,11 @@ export async function readSyncJsonBody(
     if (new TextEncoder().encode(text).byteLength > maxBytes) {
       return { ok: false, status: 413, error: "Payload too large" };
     }
-    if (!text) return { ok: true, body: {} };
+    if (!text.trim()) return { ok: true, body: {} };
     try {
       return { ok: true, body: JSON.parse(text) };
     } catch {
-      return { ok: true, body: {} };
+      return { ok: false, status: 400, error: "Invalid request body" };
     }
   }
   const reader = request.body.getReader();
@@ -661,7 +661,7 @@ export async function readSyncJsonBody(
     }
   } catch {
     await reader.cancel().catch(() => {});
-    return { ok: true, body: {} };
+    return { ok: false, status: 400, error: "Invalid request body" };
   }
   if (total === 0) return { ok: true, body: {} };
   const merged = new Uint8Array(total);
@@ -671,10 +671,11 @@ export async function readSyncJsonBody(
     offset += c.byteLength;
   }
   const text = new TextDecoder("utf-8").decode(merged);
+  if (!text.trim()) return { ok: true, body: {} };
   try {
     return { ok: true, body: JSON.parse(text) };
   } catch {
-    return { ok: true, body: {} };
+    return { ok: false, status: 400, error: "Invalid request body" };
   }
 }
 
@@ -827,8 +828,18 @@ export async function handleCreateSyncCode(
         }
         curPrev = await dbGetGroup(env, curPrev.group_id);
         if (attempt === 2 && curPrev) {
+          const finalMergedH = mergeHistoryItems(
+            parseStoredList(curPrev.history_json, MAX_HISTORY_ITEMS),
+            incomingHistory
+          );
+          const finalMergedS = mergeSavedItems(
+            parseStoredList(curPrev.saved_json, MAX_SAVED_ITEMS),
+            incomingSaved
+          );
           row = {
-            ...nextRow,
+            group_id: curPrev.group_id,
+            history_json: JSON.stringify(finalMergedH),
+            saved_json: JSON.stringify(finalMergedS),
             paired: Math.max(curPrev.paired, nextRow.paired),
             updated_at: Math.max(Date.now(), curPrev.updated_at + 1),
           };
@@ -922,9 +933,21 @@ export async function handlePairSyncCode(
     }
     targetRow = await dbGetGroup(env, codeRow.group_id);
     if (attempt === 2 && targetRow) {
+      mergedHistory = mergeHistoryItems(
+        parseStoredList(targetRow.history_json, MAX_HISTORY_ITEMS),
+        incomingHistory
+      );
+      mergedSaved = mergeSavedItems(
+        parseStoredList(targetRow.saved_json, MAX_SAVED_ITEMS),
+        incomingSaved
+      );
+      finalUpdatedAt = Math.max(Date.now(), targetRow.updated_at + 1);
       await dbUpsertGroup(env, {
-        ...updatedRow,
-        updated_at: Math.max(Date.now(), targetRow.updated_at + 1),
+        group_id: targetRow.group_id,
+        history_json: JSON.stringify(mergedHistory),
+        saved_json: JSON.stringify(mergedSaved),
+        paired: 1,
+        updated_at: finalUpdatedAt,
       });
     }
   }
@@ -1087,8 +1110,26 @@ export async function handleUpdateSyncState(
     }
     row = refreshed;
     if (attempt === 2) {
+      const baseHistory = parseStoredList(refreshed.history_json, MAX_HISTORY_ITEMS);
+      const baseSaved = parseStoredList(refreshed.saved_json, MAX_SAVED_ITEMS);
+      const reMergedHistory =
+        incomingHistory !== undefined
+          ? body.historyMode === "replace"
+            ? incomingHistory
+            : mergeHistoryItems(baseHistory, incomingHistory)
+          : baseHistory;
+      const reMergedSaved =
+        incomingSaved !== undefined
+          ? body.savedMode === "replace"
+            ? incomingSaved
+            : mergeSavedItems(baseSaved, incomingSaved)
+          : baseSaved;
+      nextHistory = reMergedHistory;
+      nextSaved = reMergedSaved;
       finalRow = {
-        ...updatedRow,
+        group_id: refreshed.group_id,
+        history_json: JSON.stringify(reMergedHistory),
+        saved_json: JSON.stringify(reMergedSaved),
         paired: Math.max(refreshed.paired, updatedRow.paired),
         updated_at: Math.max(Date.now(), refreshed.updated_at + 1),
       };

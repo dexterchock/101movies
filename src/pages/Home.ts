@@ -325,7 +325,7 @@ export function mount(container: HTMLElement): ViewCleanup {
     const totalCount = activeItems.length + (includeMoveCard ? 1 : 0);
     const totalPages = Math.ceil(totalCount / itemsPerPage);
 
-    if (page >= totalPages && totalPages > 0) {
+    if (!loading && page >= totalPages && totalPages > 0) {
       page = Math.max(0, totalPages - 1);
       persistPage(page);
     }

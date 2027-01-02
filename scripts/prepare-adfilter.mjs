@@ -12,11 +12,12 @@ function loadChunkedGzipSecret(prefix, fallbackB64Env) {
     if (typeof val === "string" && val.trim().length > 0) {
       chunks.push(val.trim());
     } else {
-      if (i === 1) {
-        const hasLater = Array.from({ length: 8 }, (_, idx) => process.env[`${prefix}_${idx + 2}`])
-          .some((v) => typeof v === "string" && v.trim().length > 0);
-        if (hasLater) {
-          throw new Error(`Missing ${prefix}_1 while later chunk env var is set`);
+      for (let j = i + 1; j <= 9; j++) {
+        const laterVal = process.env[`${prefix}_${j}`];
+        if (typeof laterVal === "string" && laterVal.trim().length > 0) {
+          throw new Error(
+            `Missing ${prefix}_${i} while later chunk ${prefix}_${j} is set`
+          );
         }
       }
       break;

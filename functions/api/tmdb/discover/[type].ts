@@ -59,13 +59,15 @@ export const onRequestGet: PagesFunction = async (context) => {
   const minVotes = regionalCfg ? regionalCfg.filterMinVotes : 3;
   const discoverMinVotes = regionalCfg ? regionalCfg.discoverMinVotes : 10;
 
+  const bypassCache = url.searchParams.has("_r");
   try {
     const data = await fetchTmdb(
       `/discover/${type}?sort_by=popularity.desc&vote_count.gte=${discoverMinVotes}&${yearParam}${genreParam}`,
       type,
       apiKey,
       minVotes,
-      (context.env as any)?.CATALOG_DB
+      (context.env as any)?.CATALOG_DB,
+      bypassCache
     );
     const hasResults = Array.isArray(data?.results) && data.results.length > 0;
     const isPartial = isPartialTmdbList(data);

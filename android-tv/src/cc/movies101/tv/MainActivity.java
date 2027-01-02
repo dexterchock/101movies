@@ -431,12 +431,8 @@ public class MainActivity extends Activity {
                 if (error == null) return;
                 String failingUrl = error.getUrl();
                 if (failingUrl == null || failingUrl.isEmpty()) return;
-                boolean isMainFrame = failingUrl.equals(lastAttemptedUrl);
-                if (!isMainFrame) {
-                    try {
-                        isMainFrame = isAllowedInAppUri(Uri.parse(failingUrl));
-                    } catch (Exception ignored) {}
-                }
+                boolean isMainFrame = failingUrl.equals(lastAttemptedUrl)
+                        || (view != null && failingUrl.equals(view.getUrl()));
                 if (isMainFrame) {
                     showErrorOverlay("SSL " + error.getPrimaryError());
                 }
@@ -449,7 +445,7 @@ public class MainActivity extends Activity {
                         && request != null
                         && "GET".equalsIgnoreCase(request.getMethod())) {
                     Uri uri = request.getUrl();
-                    if (uri != null && "https".equalsIgnoreCase(uri.getScheme()) && !isAllowedInAppUri(uri)) {
+                    if (uri != null && "https".equalsIgnoreCase(uri.getScheme()) && (!isAllowedInAppUri(uri) || isPagesDevHost(uri))) {
                         WebResourceResponse intercepted = fetchWithLegacyTrust(uri.toString(), request.getRequestHeaders());
                         if (intercepted != null) {
                             return intercepted;
@@ -640,6 +636,13 @@ public class MainActivity extends Activity {
         }
     }
 
+    private boolean isPagesDevHost(Uri uri) {
+        if (uri == null) return false;
+        String host = uri.getHost();
+        if (host == null) return false;
+        return host.toLowerCase(Locale.ROOT).endsWith(".pages.dev");
+    }
+
     private boolean isAllowedInAppUri(Uri uri) {
         if (uri == null) return false;
         String scheme = uri.getScheme();
@@ -760,9 +763,12 @@ public class MainActivity extends Activity {
                 + "document.querySelector('.episodes-popover')||"
                 + "document.querySelector('.wp-popover:not([hidden])')||"
                 + "document.querySelector('.now-playing-popover:not([hidden])')||"
+                + "document.querySelector('.pctrl-skip-menu:not([hidden])')||"
+                + "document.querySelector('.pctrl-react-menu:not([hidden])')||"
                 + "document.querySelector('.pctrl-menu:not([hidden])'));"
                 + "var onPlayer=location.pathname.indexOf('/player/')===0;"
-                + "if(hasOverlay||onPlayer){"
+                + "var onSimilar=location.pathname.indexOf('/similar/')===0;"
+                + "if(hasOverlay||onPlayer||onSimilar){"
                 + "var ev=new KeyboardEvent('keydown',{key:'XF86Back',code:'XF86Back',bubbles:true,cancelable:true});"
                 + "try{Object.defineProperty(ev,'keyCode',{value:10009});Object.defineProperty(ev,'which',{value:10009});}catch(e){}"
                 + "window.dispatchEvent(ev);"
@@ -1203,6 +1209,10 @@ public class MainActivity extends Activity {
             if (conn == null || statusCode <= 0) {
                 return null;
             }
+            if (statusCode == HttpURLConnection.HTTP_NOT_MODIFIED) {
+                conn.disconnect();
+                return null;
+            }
 
             String contentType = conn.getContentType();
             String mimeType = "application/octet-stream";
@@ -1309,9 +1319,7 @@ public class MainActivity extends Activity {
                 || "referer".equalsIgnoreCase(name)
                 || "range".equalsIgnoreCase(name)
                 || "accept".equalsIgnoreCase(name)
-                || "user-agent".equalsIgnoreCase(name)
-                || "if-none-match".equalsIgnoreCase(name)
-                || "if-modified-since".equalsIgnoreCase(name);
+                || "user-agent".equalsIgnoreCase(name);
     }
 
     private boolean isZhLocale() {

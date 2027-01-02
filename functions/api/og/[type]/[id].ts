@@ -128,3 +128,13 @@ export const onRequestGet: PagesFunction = async (context) => {
     return Response.redirect(fallbackUrl, 302);
   }
 };
+
+export const onRequestHead: PagesFunction = async (context) => {
+  const res = await onRequestGet(context);
+  await res.body?.cancel().catch(() => {});
+  return new Response(null, {
+    status: res.status,
+    statusText: res.statusText,
+    headers: res.headers,
+  });
+};

@@ -430,7 +430,7 @@ export function createDanmakuOverlay(
     }
     if (comments.length === 0) {
       stopRaf();
-      clearCanvasPixels();
+      shrinkIdleCanvas();
       return;
     }
     if (video.paused || video.ended) {

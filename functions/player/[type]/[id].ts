@@ -67,6 +67,7 @@ function buildOgMetadata(
 function withPlayerPageHeaders(res: Response): Response {
   const headers = new Headers(res.headers);
   headers.delete("Link");
+  headers.set("X-Content-Type-Options", "nosniff");
   headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
   headers.set("Cache-Control", "public, max-age=0, must-revalidate");
   return new Response(res.body, {

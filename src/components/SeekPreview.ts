@@ -993,6 +993,9 @@ export function createSeekPreview(
     ) {
       tripped = true;
       teardownDecoder();
+      clearRamCache();
+      clearKeyBlobs();
+      predecodeQueue.length = 0;
       emitState({ available: false, loading: false, imageUrl: null });
       return;
     }

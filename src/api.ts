@@ -41,7 +41,58 @@ const API_TOKEN = Array.isArray(__API_TOKEN_BYTES__)
       .trim()
   : "";
 const API_TOKEN_RELOAD_KEY = "__app_api_token_reload_ts";
+const API_TOKEN_RELOAD_COUNT_KEY = "__app_api_token_reload_window";
 const API_TOKEN_RELOAD_COOLDOWN_MS = 60_000;
+const API_TOKEN_RELOAD_WINDOW_MS = 10 * 60 * 1000;
+const STATIC_DATA_BACKOFF_MS = 2 * 60 * 1000;
+let staticDataBackoffUntil = 0;
+let tokenReloadProbeInFlight = false;
+let tokenReloadAttemptedInMem = false;
+
+export function parseProxyAuthExp(proxyAuth?: string): number {
+  if (typeof proxyAuth !== "string") return 0;
+  const dotIdx = proxyAuth.indexOf(".");
+  if (dotIdx <= 0) return 0;
+  const exp = Number(proxyAuth.slice(0, dotIdx));
+  return Number.isInteger(exp) && exp > 0 ? exp : 0;
+}
+
+export function isProxyAuthExpiring(
+  proxyAuth?: string,
+  minRemainingSec = 300
+): boolean {
+  const exp = parseProxyAuthExp(proxyAuth);
+  if (exp <= 0) return false;
+  return exp - Math.floor(Date.now() / 1000) < minRemainingSec;
+}
+
+export function getCurrentBundlePath(): string | null {
+  if (typeof document === "undefined") return null;
+  const scripts = document.querySelectorAll<HTMLScriptElement>("script[src]");
+  for (let i = 0; i < scripts.length; i++) {
+    const m = scripts[i].src.match(/\/assets\/index-[^"'?#]+\.js/);
+    if (m) return m[0];
+  }
+  return null;
+}
+
+export function buildCacheBustedCurrentUrl(): string {
+  const path = window.location.pathname || "/";
+  const rawSearch = window.location.search || "";
+  const hash = window.location.hash || "";
+  const parts: string[] = [];
+  if (rawSearch.length > 1) {
+    const segs = rawSearch.slice(1).split("&");
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i];
+      if (!seg) continue;
+      if (seg === "_r" || seg.indexOf("_r=") === 0) continue;
+      parts.push(seg);
+    }
+  }
+  parts.push(`_r=${Date.now()}`);
+  return `${path}?${parts.join("&")}${hash}`;
+}
 
 const API_LS_PREFIX = "api_cache_v7:";
 const API_SS_PREFIX = "api_search_v7:";
@@ -158,6 +209,9 @@ function fetchStaticJsonWithTimeout<T>(
   if (signal?.aborted) {
     return Promise.reject(new DOMException("Aborted", "AbortError"));
   }
+  const ac = typeof AbortController === "function" ? new AbortController() : null;
+  let abortedByCaller = false;
+  let timedOut = false;
   let resPromise: Promise<Response>;
   const early =
     typeof window !== "undefined" ? window.__EARLY_FETCH__ : undefined;
@@ -165,7 +219,10 @@ function fetchStaticJsonWithTimeout<T>(
     resPromise = early[url];
     delete early[url];
   } else {
-    resPromise = fetch(url, { credentials: "omit" });
+    resPromise = fetch(
+      url,
+      ac ? { credentials: "omit", signal: ac.signal } : { credentials: "omit" }
+    );
   }
   resPromise.catch(() => {});
 
@@ -180,9 +237,13 @@ function fetchStaticJsonWithTimeout<T>(
       else resolve(value as T);
     };
     const onAbort = () => {
+      abortedByCaller = true;
+      ac?.abort();
       finish(new DOMException("Aborted", "AbortError"));
     };
     const timer = setTimeout(() => {
+      timedOut = true;
+      ac?.abort();
       finish(new Error("Static data timeout"));
     }, timeoutMs);
     if (signal) signal.addEventListener("abort", onAbort, { once: true });
@@ -195,7 +256,17 @@ function fetchStaticJsonWithTimeout<T>(
         return res.json() as Promise<T>;
       })
       .then((data) => finish(null, data))
-      .catch((err) => finish(err));
+      .catch((err) => {
+        if (abortedByCaller || signal?.aborted) {
+          finish(new DOMException("Aborted", "AbortError"));
+          return;
+        }
+        if (timedOut) {
+          finish(new Error("Static data timeout"));
+          return;
+        }
+        finish(err);
+      });
   });
 }
 
@@ -255,21 +326,62 @@ export function maybeReloadForStaleApiToken(
   }
   const tokenHeader = res.headers.get("X-Api-Token-Invalid");
   const ct = (res.headers.get("content-type") || "").toLowerCase();
-  const isStaleToken =
-    tokenHeader === "1" || (Boolean(API_TOKEN) && ct.indexOf("text/html") !== -1);
-  if (!isStaleToken) {
+  const isStaleToken = tokenHeader === "1" || ct.indexOf("text/html") !== -1;
+  if (!isStaleToken || tokenReloadProbeInFlight) {
     return;
   }
+
+  const now = Date.now();
+  let storageAvailable = false;
+  let blockedByWindow = false;
   try {
-    const last = Number(
-      window.sessionStorage?.getItem(API_TOKEN_RELOAD_KEY) || 0
-    );
-    if (last && Date.now() - last < API_TOKEN_RELOAD_COOLDOWN_MS) {
-      return;
+    if (window.sessionStorage) {
+      storageAvailable = true;
+      const last = Number(window.sessionStorage.getItem(API_TOKEN_RELOAD_KEY) || 0);
+      if (last && now - last < API_TOKEN_RELOAD_COOLDOWN_MS) {
+        blockedByWindow = true;
+      }
+      const winStart = Number(
+        window.sessionStorage.getItem(API_TOKEN_RELOAD_COUNT_KEY) || 0
+      );
+      if (winStart && now - winStart < API_TOKEN_RELOAD_WINDOW_MS) {
+        blockedByWindow = true;
+      }
     }
-    window.sessionStorage?.setItem(API_TOKEN_RELOAD_KEY, String(Date.now()));
-    window.location.reload();
   } catch {}
+  if (blockedByWindow || (!storageAvailable && tokenReloadAttemptedInMem)) {
+    return;
+  }
+
+  tokenReloadProbeInFlight = true;
+  const currentBundle = getCurrentBundlePath();
+  fetch(`/?_r=${now}`, { cache: "no-store" })
+    .then((probeRes) => (probeRes.ok ? probeRes.text() : ""))
+    .then((html) => {
+      if (!html) return;
+      const m = html.match(/\/assets\/index-[^"'?#]+\.js/);
+      const liveBundle = m ? m[0] : null;
+      const hasNewBundle = Boolean(
+        liveBundle && currentBundle && liveBundle !== currentBundle
+      );
+      const missingBundleButTokenInvalid =
+        !currentBundle && tokenHeader === "1";
+      // Never reload if server is already serving the exact running bundle hash (prevents loops)
+      if (!hasNewBundle && !missingBundleButTokenInvalid) {
+        return;
+      }
+      const stamp = String(Date.now());
+      tokenReloadAttemptedInMem = true;
+      try {
+        window.sessionStorage?.setItem(API_TOKEN_RELOAD_KEY, stamp);
+        window.sessionStorage?.setItem(API_TOKEN_RELOAD_COUNT_KEY, stamp);
+      } catch {}
+      window.location.replace(buildCacheBustedCurrentUrl());
+    })
+    .catch(() => {})
+    .then(() => {
+      tokenReloadProbeInFlight = false;
+    });
 }
 
 export function getBackupApiOrigin(): string {
@@ -456,11 +568,25 @@ function readPersistentCache<T>(
   }
 }
 
+const persistentPrefixCounts: { local: number | null; session: number | null } = {
+  local: null,
+  session: null,
+};
+
+function countPrefixKeys(storage: Storage, prefix: string): number {
+  let count = 0;
+  for (let i = 0; i < storage.length; i++) {
+    const k = storage.key(i);
+    if (k && k.indexOf(prefix) === 0) count++;
+  }
+  return count;
+}
+
 function prunePersistentPrefix(
   storage: Storage,
   prefix: string,
   maxEntries: number
-): void {
+): number {
   const now = Date.now();
   const entries: { key: string; exp: number }[] = [];
 
@@ -492,12 +618,13 @@ function prunePersistentPrefix(
     .filter((item) => item.exp >= 0)
     .sort((a, b) => a.exp - b.exp);
 
-  const excess = valid.length - maxEntries;
+  const excess = Math.max(0, valid.length - maxEntries);
   for (let i = 0; i < excess; i++) {
     try {
       storage.removeItem(valid[i].key);
     } catch {}
   }
+  return Math.max(0, valid.length - excess);
 }
 
 function writePersistentCache<T>(
@@ -513,15 +640,38 @@ function writePersistentCache<T>(
   const fullKey = prefix + key;
   const payload = JSON.stringify({ e: Date.now() + ttlMs, d: data });
 
+  let isNewKey = false;
   try {
-    prunePersistentPrefix(storage, prefix, maxEntries - 1);
+    isNewKey = storage.getItem(fullKey) === null;
+    if (persistentPrefixCounts[kind] === null) {
+      persistentPrefixCounts[kind] = countPrefixKeys(storage, prefix);
+    }
+    const projected = (persistentPrefixCounts[kind] || 0) + (isNewKey ? 1 : 0);
+    if (projected > maxEntries) {
+      persistentPrefixCounts[kind] = prunePersistentPrefix(
+        storage,
+        prefix,
+        maxEntries - 1
+      );
+    }
     storage.setItem(fullKey, payload);
+    if (isNewKey) {
+      persistentPrefixCounts[kind] = (persistentPrefixCounts[kind] || 0) + 1;
+    }
   } catch {
     // QuotaExceededError: evict half of our prefix-only cache entries and retry once
     try {
-      prunePersistentPrefix(storage, prefix, Math.floor(maxEntries / 2));
+      const remaining = prunePersistentPrefix(
+        storage,
+        prefix,
+        Math.floor(maxEntries / 2)
+      );
+      const existedAfterPrune = storage.getItem(fullKey) !== null;
       storage.setItem(fullKey, payload);
-    } catch {}
+      persistentPrefixCounts[kind] = remaining + (existedAfterPrune ? 0 : 1);
+    } catch {
+      persistentPrefixCounts[kind] = null;
+    }
   }
 }
 
@@ -669,7 +819,8 @@ async function fetchWithTimeout(
 async function fetchJsonFromOrigin<T>(
   fullUrl: string,
   signal?: AbortSignal,
-  timeoutMs = BACKUP_FETCH_TIMEOUT_MS
+  timeoutMs = BACKUP_FETCH_TIMEOUT_MS,
+  skipStaleTokenReload = false
 ): Promise<T> {
   const res = await fetchWithTimeout(
     appendApiToken(fullUrl),
@@ -681,7 +832,9 @@ async function fetchJsonFromOrigin<T>(
     throw new Error(`Backup API unavailable (HTTP ${res.status})`);
   }
   if (!res.ok) {
-    maybeReloadForStaleApiToken(res, fullUrl);
+    if (!skipStaleTokenReload) {
+      maybeReloadForStaleApiToken(res, fullUrl);
+    }
     throw new Error(`HTTP ${res.status}`);
   }
   return (await res.json()) as T;
@@ -816,13 +969,14 @@ async function fetchJsonWithLocalFallback<T>(
       return await fetchJsonFromOrigin<T>(
         `${backupOrigin}${path}`,
         signal,
-        BACKUP_FETCH_TIMEOUT_MS
+        BACKUP_FETCH_TIMEOUT_MS,
+        true
       );
     } catch (backupErr: any) {
       if (backupErr?.name === "AbortError" || signal?.aborted) {
         throw backupErr;
       }
-      // Backup failed or timed out: probe primary once for recovery
+      // Backup failed or returned 403/5xx: probe primary first before reloading for stale token
       try {
         const probeRes = await fetchPrimaryWithTimeout(
           path,
@@ -834,6 +988,9 @@ async function fetchJsonWithLocalFallback<T>(
           resetTransientPrimaryFailures();
           deactivateBackupApi();
           return probeData;
+        }
+        if (probeRes.status === 403) {
+          maybeReloadForStaleApiToken(probeRes, path);
         }
       } catch (probeErr: any) {
         if (probeErr?.name === "AbortError" || signal?.aborted) {
@@ -1182,6 +1339,7 @@ function normalizeSearchQuery(query: string): {
   const cacheKey = toSimplifiedChinese(cleaned)
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
+    .normalize("NFC")
     .toLowerCase();
   return { cleaned, cacheKey };
 }
@@ -1369,7 +1527,7 @@ export const api = {
     signal?: AbortSignal
   ): Promise<MediaItem[]> {
     const staticSlug = getStaticChartSlug(genre);
-    if (staticSlug) {
+    if (staticSlug && Date.now() >= staticDataBackoffUntil) {
       const cachedStatic = this.getCachedTrendingMovies(genre);
       if (cachedStatic) return cachedStatic;
       try {
@@ -1393,13 +1551,19 @@ export const api = {
         }
       } catch (err) {
         if ((err as any)?.name === "AbortError") throw err;
+        staticDataBackoffUntil = Date.now() + STATIC_DATA_BACKOFF_MS;
       }
     }
 
     const cacheKey = getEffectiveCacheKey(genre);
     const apiPath = buildTrendingPath("movie", genre);
-    const cached = staticSlug ? undefined : this.getCachedTrendingMovies(genre);
-    if (cached) return cached;
+    const cachedRam = trendingMoviesCache.get(cacheKey);
+    if (cachedRam) return cachedRam;
+    const cachedDisk = readPersistentCache<MediaItem[]>("local", apiPath);
+    if (cachedDisk && cachedDisk.length > 0) {
+      setBoundedCache(trendingMoviesCache, cacheKey, cachedDisk, 40);
+      return cachedDisk;
+    }
 
     const data = await fetchJsonWithLocalFallback<any>(
       apiPath,
@@ -1422,7 +1586,7 @@ export const api = {
     signal?: AbortSignal
   ): Promise<MediaItem[]> {
     const staticSlug = getStaticChartSlug(genre);
-    if (staticSlug) {
+    if (staticSlug && Date.now() >= staticDataBackoffUntil) {
       const cachedStatic = this.getCachedTrendingTV(genre);
       if (cachedStatic) return cachedStatic;
       try {
@@ -1446,13 +1610,19 @@ export const api = {
         }
       } catch (err) {
         if ((err as any)?.name === "AbortError") throw err;
+        staticDataBackoffUntil = Date.now() + STATIC_DATA_BACKOFF_MS;
       }
     }
 
     const cacheKey = getEffectiveCacheKey(genre);
     const apiPath = buildTrendingPath("tv", genre);
-    const cached = staticSlug ? undefined : this.getCachedTrendingTV(genre);
-    if (cached) return cached;
+    const cachedRam = trendingTVCache.get(cacheKey);
+    if (cachedRam) return cachedRam;
+    const cachedDisk = readPersistentCache<MediaItem[]>("local", apiPath);
+    if (cachedDisk && cachedDisk.length > 0) {
+      setBoundedCache(trendingTVCache, cacheKey, cachedDisk, 40);
+      return cachedDisk;
+    }
 
     const data = await fetchJsonWithLocalFallback<any>(
       apiPath,
@@ -1792,21 +1962,43 @@ export const api = {
     );
   },
 
+  evictVodResolveCache(type: "movie" | "tv", id: string): void {
+    const baseKey = `${type}:${id}`;
+    vodResolveCache.delete(baseKey);
+    const seasonPrefix = `${type}:${id}:season:`;
+    Array.from(vodResolveCache.keys()).forEach((k) => {
+      if (k.indexOf(seasonPrefix) === 0) {
+        vodResolveCache.delete(k);
+      }
+    });
+    const apiPath = `/api/vod/resolve?type=${encodeURIComponent(
+      type
+    )}&id=${encodeURIComponent(id)}&v=${VOD_API_VERSION}`;
+    try {
+      const ls = getStorage("local");
+      ls?.removeItem(getCachePrefix("local") + apiPath);
+    } catch {}
+  },
+
   async resolveVodSeason(
     id: string,
     seasonNumber: number,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    bypassCache = false
   ): Promise<VodResolveResponse> {
     const key = `tv:${id}:season:${seasonNumber}`;
-    const ram = vodResolveCache.get(key);
-    if (ram) {
-      if (hasFreshVodProxyAuth(ram)) return ram;
-      vodResolveCache.delete(key);
+    if (!bypassCache) {
+      const ram = vodResolveCache.get(key);
+      if (ram) {
+        if (hasFreshVodProxyAuth(ram)) return ram;
+        vodResolveCache.delete(key);
+      }
     }
 
+    const bypassParam = bypassCache ? `&_r=${Date.now()}` : "";
     const apiPath = `/api/vod/resolve?type=tv&id=${encodeURIComponent(
       id
-    )}&season=${encodeURIComponent(String(seasonNumber))}&v=${VOD_API_VERSION}`;
+    )}&season=${encodeURIComponent(String(seasonNumber))}&v=${VOD_API_VERSION}${bypassParam}`;
     const data = await fetchJsonWithLocalFallback<VodResolveResponse>(
       apiPath,
       (d) => Array.isArray(d?.sources) && d.sources.length > 0,

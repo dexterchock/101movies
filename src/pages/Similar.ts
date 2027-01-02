@@ -118,7 +118,10 @@ export function mount(
   root.className = "browse-page similar-page";
   applyBrowsePageWidth(root, gridState);
 
+  let navigatingBack = false;
   const handleBack = () => {
+    if (navigatingBack) return;
+    navigatingBack = true;
     const fallbackPath = safeSessionGet("last_browse_path") || "/";
     const canGoBackInRouter =
       window.history.state &&
@@ -132,9 +135,11 @@ export function mount(
         if (!signal.aborted && window.location.pathname === currentUrl) {
           navigate(fallbackPath, { replace: true });
         }
+        navigatingBack = false;
       }, 60);
     } else {
       navigate(fallbackPath);
+      navigatingBack = false;
     }
   };
 
@@ -285,17 +290,26 @@ export function mount(
     if (items.length === 0) {
       const emptyWrap = document.createElement("div");
       emptyWrap.className = "empty-state";
-      emptyWrap.innerHTML = hasError
-        ? `<p class="empty-state-title">${escapeHtml(
-            t("similar.errorTitle")
-          )}</p><p class="empty-state-desc">${escapeHtml(
-            t("similar.errorDesc")
-          )}</p>`
-        : `<p class="empty-state-title">${escapeHtml(
-            t("similar.emptyTitle")
-          )}</p><p class="empty-state-desc">${escapeHtml(
-            t("similar.emptyDesc")
-          )}</p>`;
+      if (hasError) {
+        emptyWrap.innerHTML = `<p class="empty-state-title">${escapeHtml(
+          t("similar.errorTitle")
+        )}</p><p class="empty-state-desc">${escapeHtml(
+          t("similar.errorDesc")
+        )}</p>`;
+        const retryBtn = document.createElement("button");
+        retryBtn.type = "button";
+        retryBtn.className = "player-retry-btn";
+        retryBtn.style.marginTop = "16px";
+        retryBtn.textContent = t("player.retry");
+        retryBtn.addEventListener("click", () => loadSimilar(), { signal });
+        emptyWrap.appendChild(retryBtn);
+      } else {
+        emptyWrap.innerHTML = `<p class="empty-state-title">${escapeHtml(
+          t("similar.emptyTitle")
+        )}</p><p class="empty-state-desc">${escapeHtml(
+          t("similar.emptyDesc")
+        )}</p>`;
+      }
       stage.replaceChildren(emptyWrap);
       return;
     }
@@ -325,9 +339,11 @@ export function mount(
     tryRestoreBrowseFocus(grid);
   }
 
-  renderStage();
-
-  if (loading) {
+  function loadSimilar(): void {
+    if (signal.aborted) return;
+    loading = true;
+    hasError = false;
+    renderStage();
     api
       .getSimilar(type, id, signal)
       .then((list) => {
@@ -346,6 +362,12 @@ export function mount(
           renderStage();
         }
       });
+  }
+
+  if (loading) {
+    loadSimilar();
+  } else {
+    renderStage();
   }
 
   return {

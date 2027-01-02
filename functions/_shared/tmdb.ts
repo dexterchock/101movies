@@ -159,15 +159,18 @@ export async function fetchTmdb(
   defaultType: "movie" | "tv",
   apiKey: string,
   minVotes = 3,
-  catalogDb?: CatalogDbLike
+  catalogDb?: CatalogDbLike,
+  bypassCache = false
 ): Promise<{ page: number; results: any[] }> {
   if (!apiKey) {
     console.warn("TMDB API Key not configured.");
     return { page: 1, results: [] };
   }
-  const cached = tmdbListCache.get(endpoint);
-  if (cached && cached.expiresAt > Date.now()) {
-    return { page: 1, results: cached.results };
+  if (!bypassCache) {
+    const cached = tmdbListCache.get(endpoint);
+    if (cached && cached.expiresAt > Date.now()) {
+      return { page: 1, results: cached.results };
+    }
   }
 
   const separator = endpoint.includes("?") ? "&" : "?";
@@ -216,6 +219,7 @@ export async function fetchTmdb(
   }
 
   const releasedCandidates = filterReleasedMedia(rawCombined, minVotes).slice(0, 40);
+  const availMeta: { partial?: boolean } = {};
   const verifiedResults = await filterItemsByServerAvailability(
     releasedCandidates,
     defaultType,
@@ -223,10 +227,12 @@ export async function fetchTmdb(
     12,
     { used: 0, max: 32 },
     catalogDb,
-    32
+    32,
+    availMeta
   );
 
   const isPartial =
+    Boolean(availMeta.partial) ||
     res1.status !== "fulfilled" ||
     res2.status !== "fulfilled" ||
     zhRes1.status !== "fulfilled" ||
@@ -337,13 +343,16 @@ export async function fetchTrendingRegion(
   type: "movie" | "tv",
   apiKey: string,
   region: RegionalCategoryId = "hk",
-  catalogDb?: CatalogDbLike
+  catalogDb?: CatalogDbLike,
+  bypassCache = false
 ): Promise<any[]> {
   if (!apiKey) return [];
   const cacheKey = `trending_${type}_${region}`;
-  const cached = tmdbListCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.results;
+  if (!bypassCache) {
+    const cached = tmdbListCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.results;
+    }
   }
 
   const cfg = getRegionalCategoryConfig(region, type);
@@ -409,6 +418,7 @@ export async function fetchTrendingRegion(
     combined,
     cfg.filterMinVotes
   ).slice(0, 40);
+  const availMeta: { partial?: boolean } = {};
   const results = await filterItemsByServerAvailability(
     releasedCandidates,
     type,
@@ -416,10 +426,12 @@ export async function fetchTrendingRegion(
     12,
     { used: 0, max: 32 },
     catalogDb,
-    32
+    32,
+    availMeta
   );
 
   const isPartial =
+    Boolean(availMeta.partial) ||
     recentRes.status !== "fulfilled" ||
     popRes.status !== "fulfilled" ||
     recentZhRes.status !== "fulfilled" ||
@@ -511,7 +523,10 @@ async function resolveChinesePersonName(
     const res = await fetch(`${TMDB_BASE_URL}/person/${personId}?api_key=${apiKey}`, {
       signal: AbortSignal.timeout(2500),
     });
-    if (!res.ok) return fallbackName;
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return fallbackName;
+    }
     const data: any = await res.json();
     const candidates: unknown[] = [
       data?.name,
@@ -783,7 +798,10 @@ export async function fetchOgMediaMetadata(
       `${TMDB_BASE_URL}/${type}/${id}?language=en-US&api_key=${apiKey}`,
       { signal: AbortSignal.timeout(4500) }
     );
-    if (!enRes.ok) return {};
+    if (!enRes.ok) {
+      await enRes.body?.cancel().catch(() => {});
+      return {};
+    }
     const enData: any = await enRes.json();
     if (!enData || enData.success === false || !enData.id) {
       return enData?.success === false ? { success: false } : {};
@@ -823,6 +841,8 @@ export async function fetchOgMediaMetadata(
           if (zhOverview && hasChineseChars(zhOverview)) {
             overview = toSimplifiedChinese(zhOverview);
           }
+        } else {
+          await zhRes.body?.cancel().catch(() => {});
         }
       } catch {
         // Keep en-US fallback if zh-CN times out

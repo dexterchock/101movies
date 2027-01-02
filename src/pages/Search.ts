@@ -34,7 +34,7 @@ interface PulseStats {
 let cachedSearchQuery = "";
 let cachedSearchResults: MediaItem[] = [];
 let cachedPulse: PulseStats | null = null;
-let pulseFetchStarted = false;
+let pulseFetchPromise: Promise<PulseStats | null> | null = null;
 
 function formatCompactParts(val: number): { num: string; unit: string } {
   const n = Math.max(0, Math.round(val));
@@ -656,40 +656,48 @@ export function mount(container: HTMLElement): ViewCleanup {
 
   syncClearButton();
 
-  if (!pulseFetchStarted && typeof window !== "undefined") {
-    pulseFetchStarted = true;
-    fetch(appendApiToken("/api/stats"), { cache: "default" })
-      .then((res) => {
-        if (!res.ok) {
-          maybeReloadForStaleApiToken(res, "/api/stats");
-          return null;
-        }
-        return res.json();
+  if (!cachedPulse && typeof window !== "undefined") {
+    if (!pulseFetchPromise) {
+      pulseFetchPromise = fetch(appendApiToken("/api/stats"), {
+        cache: "default",
       })
-      .then((data: { views?: unknown; visitors?: unknown } | null) => {
-        const views = Number(data?.views || 0);
-        const visitors = Number(data?.visitors || 0);
-        if (
-          Number.isFinite(views) &&
-          Number.isFinite(visitors) &&
-          (views > 0 || visitors > 0)
-        ) {
-          cachedPulse = { views, visitors };
-          if (
-            !signal.aborted &&
-            !loading &&
-            results.length === 0 &&
-            query.trim().length === 0
-          ) {
-            renderStage();
+        .then((res) => {
+          if (!res.ok) {
+            maybeReloadForStaleApiToken(res, "/api/stats");
+            return null;
           }
-        } else {
-          pulseFetchStarted = false;
-        }
-      })
-      .catch(() => {
-        pulseFetchStarted = false;
-      });
+          return res.json();
+        })
+        .then((data: { views?: unknown; visitors?: unknown } | null) => {
+          const views = Number(data?.views || 0);
+          const visitors = Number(data?.visitors || 0);
+          if (
+            Number.isFinite(views) &&
+            Number.isFinite(visitors) &&
+            (views > 0 || visitors > 0)
+          ) {
+            cachedPulse = { views, visitors };
+            return cachedPulse;
+          }
+          pulseFetchPromise = null;
+          return null;
+        })
+        .catch(() => {
+          pulseFetchPromise = null;
+          return null;
+        });
+    }
+    pulseFetchPromise.then((stats) => {
+      if (
+        stats &&
+        !signal.aborted &&
+        !loading &&
+        results.length === 0 &&
+        query.trim().length === 0
+      ) {
+        renderStage();
+      }
+    });
   }
 
   if (

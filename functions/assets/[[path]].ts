@@ -12,6 +12,8 @@ export const onRequest: PagesFunction<AssetsEnv> = async (context) => {
       headers: {
         Allow: "GET, HEAD",
         "Cache-Control": "no-store",
+        "Cloudflare-CDN-Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
         "X-Robots-Tag": "noindex, nofollow, noarchive",
       },
     });
@@ -52,6 +54,8 @@ export const onRequest: PagesFunction<AssetsEnv> = async (context) => {
       headers: {
         "Content-Type": "text/plain; charset=utf-8",
         "Cache-Control": "no-store",
+        "Cloudflare-CDN-Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
         "X-Robots-Tag": "noindex, nofollow, noarchive",
       },
     });
@@ -63,6 +67,7 @@ export const onRequest: PagesFunction<AssetsEnv> = async (context) => {
   } else {
     headers.set("Cache-Control", "no-store");
   }
+  headers.set("X-Content-Type-Options", "nosniff");
   headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
 
   return new Response(res.body, {

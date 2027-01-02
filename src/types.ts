@@ -160,6 +160,7 @@ export interface VodSite {
   enabled?: boolean;
   tier?: number;
   fastProbe?: boolean;
+  proxyBlocked?: boolean;
   serverNumber?: number;
 }
 
@@ -201,6 +202,7 @@ export interface ResolvedStreamSource {
   vodPic?: string;
   doubanId?: string;
   isManual?: boolean;
+  directManifest?: boolean;
   latencyMs: number;
   quality?: '4K' | '2K' | '1080P' | 'HD' | 'CAM' | string;
   playGroups: VodPlayGroup[];

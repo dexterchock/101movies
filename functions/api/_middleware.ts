@@ -381,14 +381,6 @@ export const onRequest: PagesFunction = async (context) => {
     ? new Request(cacheUrl, { method: "GET" })
     : null;
 
-  const nextAsGet = () => {
-    const getReq = new Request(context.request.url, {
-      method: "GET",
-      headers: context.request.headers,
-    });
-    return (context.next as (input?: Request | string) => Promise<Response>)(getReq);
-  };
-
   if (cache && cacheKey && !bypassCacheRead) {
     try {
       const cached: Response | undefined = await cache.match(cacheKey);
@@ -475,8 +467,11 @@ export const onRequest: PagesFunction = async (context) => {
             inflightRevalidations.set(cacheUrl, now + REVALIDATION_LOCK_TTL_MS);
             const revalidatePromise = (async () => {
               try {
-                const freshRes = await (isHead ? nextAsGet() : context.next());
-                if (freshRes.status !== 200) {
+                const freshRes = await context.next();
+                const freshCt = (
+                  freshRes.headers.get("content-type") || ""
+                ).toLowerCase();
+                if (freshRes.status !== 200 || freshCt.includes("text/html")) {
                   await freshRes.body?.cancel().catch(() => {});
                   return;
                 }
@@ -589,12 +584,25 @@ export const onRequest: PagesFunction = async (context) => {
     // Execute per-request without cross-request Promise sharing (workerd client aborts can strand shared Promises)
     let response: Response;
     try {
-      response = await (isHead ? nextAsGet() : context.next());
+      response = await context.next();
     } catch (err) {
       if (staleCachedResponse && !bypassCacheRead) {
         return buildStaleIfErrorResponse(staleCachedResponse);
       }
       throw err;
+    }
+
+    const respCt = (response.headers.get("content-type") || "").toLowerCase();
+    // Never let unsupported HEAD /api/* requests fall through to Pages SPA index.html
+    if (isHead && !isVodProxy && !isOg && respCt.includes("text/html")) {
+      await response.body?.cancel().catch(() => {});
+      const errHeaders = new Headers({
+        Allow: "GET, OPTIONS",
+        "X-Robots-Tag": "noindex, nofollow, noarchive",
+      });
+      setNoStoreCacheHeaders(errHeaders);
+      applyApiCorsHeaders(errHeaders, isOg, allowedCorsOrigin);
+      return new Response(null, { status: 405, headers: errHeaders });
     }
 
     const headers = new Headers(response.headers);
@@ -618,7 +626,12 @@ export const onRequest: PagesFunction = async (context) => {
 
     const body = await response.arrayBuffer();
 
-    if (response.status === 200 && cache && cacheKey) {
+    if (
+      response.status === 200 &&
+      !respCt.includes("text/html") &&
+      cache &&
+      cacheKey
+    ) {
       // Do not let a ?_r= retry or stale Zone refresh returning a short edge max-age=60 empty fallback overwrite good cache
       if (!((bypassCacheRead || hadStaleCacheEntry) && freshSec < 300)) {
         const toStore = buildEdgeCacheResponse(

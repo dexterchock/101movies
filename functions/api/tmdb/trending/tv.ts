@@ -105,3 +105,5 @@ export const onRequestGet: PagesFunction = async (context) => {
     );
   }
 };
+
+export const onRequestHead = onRequestGet;

@@ -170,3 +170,5 @@ export const onRequestGet: PagesFunction<StatsEnv> = async ({ env }) => {
     );
   }
 };
+
+export const onRequestHead = onRequestGet;
